@@ -137,7 +137,24 @@ async function main(): Promise<void> {
   assert(typeof msgReq!.body.metadata.user_id === "string" && msgReq!.body.metadata.user_id.length > 0, "user_id present");
   assert(String(msgReq!.headers["authorization"]).startsWith("Bearer "), "bearer injected");
   assert(msgReq!.body.system?.[0]?.text?.startsWith("x-anthropic-billing-header:"), "billing header first system block");
+  assert(msgReq!.body.system?.[0]?.text === "x-anthropic-billing-header: cc_version=2.1.300.bc2; cc_entrypoint=sdk-cli; cch=00000;", "billing block is the direct-to-Anthropic shape (F3201)");
   assert(msgReq!.url.includes("beta=true"), "beta=true query");
+
+  // F3201: a Claude Code that reaches api.anthropic.com directly tags every
+  // /v1/messages attempt with a fresh client request id (CC mints it only
+  // when no custom ANTHROPIC_BASE_URL is in play — which is why the proxied
+  // 2.1.300 capture never showed it); the pay-as-you-go API-key path stays a
+  // plain SDK request
+  const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const firstCri = String(msgReq!.headers["x-client-request-id"] ?? "");
+  assert(UUID_V4.test(firstCri), "x-client-request-id is a UUID v4 (F3201)");
+  await runAgentTurn(oauthClient, "m", hist, 2);
+  const secondCri = String(seen.filter((s) => s.url.startsWith("/v1/messages") && s.body?.metadata).at(-1)?.headers["x-client-request-id"] ?? "");
+  assert(UUID_V4.test(secondCri) && secondCri !== firstCri, "x-client-request-id is minted per attempt (F3201)");
+  assert(
+    !seen.some((s) => s.headers["x-api-key"] === "sk-ant-test-1234567890" && s.headers["x-client-request-id"]),
+    "the API-key path carries no client request id",
+  );
 
   // F1401: context_tokens must include cached input — with prompt caching the
   // API's `input_tokens` is only the uncached tail, so ignoring the cache

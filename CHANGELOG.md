@@ -4,6 +4,20 @@ Notable changes to WrongForge. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match
 package.json and the git tags that drive the release workflow.
 
+## [Unreleased]
+
+### Fixed
+- **Requests now carry two marks of a Claude Code that talks to Anthropic
+  directly (`F3201`).** The pinned client signature was captured through a
+  local proxy, and Claude Code leaves two things out whenever a custom
+  `ANTHROPIC_BASE_URL` is set: the `cch=00000;` field of the billing marker
+  and an `x-client-request-id` header (a fresh random UUID per request
+  attempt). WrongForge's own upstream leg is the direct one, so until now
+  every request looked like a Claude Code running behind a custom base URL.
+  Both are sent now. The billing block is the first system block, so a
+  session's already-cached prompt prefix may be written once more after the
+  upgrade.
+
 ## [0.4.28] — 2026-11-28
 
 ### Fixed

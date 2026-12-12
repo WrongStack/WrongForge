@@ -257,6 +257,8 @@ Identification on `/v1/messages` (OAuth mode only):
 
 - **Headers:** `User-Agent: claude-cli/2.1.300 (external, sdk-cli)`, `x-app: cli`,
   `x-claude-code-session-id` (random per process, never stored),
+  `x-client-request-id` (a fresh random UUID per request attempt, as Claude
+  Code sends while talking to Anthropic directly),
   `anthropic-dangerous-direct-browser-access`, and the `x-stainless-*` set —
   OS and CPU architecture are real; the runtime version is pinned to Claude
   Code's (`v26.3.0`) rather than your Node's.
@@ -269,9 +271,9 @@ Identification on `/v1/messages` (OAuth mode only):
   `max_tokens: 128000` on main turns — matching the captured client. Each of
   these self-heals away with a retry if an endpoint ever refuses it.
 - **System prompt:** two fixed leading blocks — a billing marker
-  (`x-anthropic-billing-header: cc_version=…; cc_entrypoint=sdk-cli;`) and
-  `You are a Claude agent, built on Anthropic's Claude Agent SDK.` — followed by
-  this app's own prompt.
+  (`x-anthropic-billing-header: cc_version=…; cc_entrypoint=sdk-cli; cch=00000;`)
+  and `You are a Claude agent, built on Anthropic's Claude Agent SDK.` —
+  followed by this app's own prompt.
 - **Betas:** the exact 15-item list a captured Claude Code 2.1.300 request
   carries, in the same order (incl. `context-management-2025-06-27` and
   `dangerous-tool-use-2026-09-03` — without those two the API answers

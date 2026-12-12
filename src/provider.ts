@@ -242,17 +242,23 @@ const COUNT_TOKENS_BETAS = [
  * blocks (captured live from CC 2.1.300, re/notes/cc-capture.jsonl):
  *
  *   1. a billing marker — "x-anthropic-billing-header: cc_version=…;
- *      cc_entrypoint=…;" — which is how the subscription backend classifies
- *      the traffic as first-party Claude Code for PLAN billing (the
+ *      cc_entrypoint=…; cch=00000;" — which is how the subscription backend
+ *      classifies the traffic as first-party Claude Code for PLAN billing (the
  *      "Third-party apps … extra usage" 400 is what you get without it);
  *   2. the agent identity line of the entrypoint.
+ *
+ * `cch=00000;` is the one piece the capture does not show: Claude Code adds
+ * it only while talking to api.anthropic.com directly (no custom
+ * ANTHROPIC_BASE_URL), and the capture was taken through a local proxy. Our
+ * upstream leg is the direct one, so we send the direct shape
+ * (re/notes/findings.md §30, F3201).
  *
  * Our own prompt follows as the next block. Cache breakpoints sit on the
  * blocks AFTER the billing header (as in the capture), which cache.ts
  * handles by marking the last system block.
  */
 const CC_BILLING_HEADER_BLOCK =
-  "x-anthropic-billing-header: cc_version=2.1.300.bc2; cc_entrypoint=sdk-cli;";
+  "x-anthropic-billing-header: cc_version=2.1.300.bc2; cc_entrypoint=sdk-cli; cch=00000;";
 const CC_AGENT_IDENTITY_BLOCK =
   "You are a Claude agent, built on Anthropic's Claude Agent SDK.";
 
@@ -329,6 +335,15 @@ function withBetaFlag(input: RequestInfo | URL): RequestInfo | URL {
     return input + (input.includes("?") ? "&" : "?") + "beta=true";
   }
   return input;
+}
+
+/**
+ * A /v1/messages call. The count_tokens preflight is not one: Claude Code
+ * sends that untagged.
+ */
+function isMessagesAttempt(input: RequestInfo | URL): boolean {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input instanceof Request ? input.url : String(input);
+  return url.includes("/v1/messages") && !url.includes("count_tokens");
 }
 
 // ------------------------------------------- CC request shape (captured 2.1.300)
@@ -472,6 +487,12 @@ export function oauthFetch(oauth: ClaudeOAuth): typeof globalThis.fetch {
       for (const b of CLAUDE_CODE_BETAS) flags.add(b);
       headers.set("anthropic-beta", [...flags].join(","));
       applyClientSignature(headers);
+      // Claude Code tags every /v1/messages attempt with a fresh client
+      // request id while talking to api.anthropic.com directly — the same
+      // first-party-only condition as `cch=00000`, so likewise absent from
+      // the proxied capture (F3201). Minted inside the attempt, so an SDK
+      // retry carries a new one, exactly as in Claude Code.
+      if (isMessagesAttempt(input)) headers.set("x-client-request-id", crypto.randomUUID());
       const routed = withClaudeCodeSystem(input, init);
       // Claude Code carries metadata.user_id on every messages request; the
       // agent layer leaves it unset and it is injected here, once per process

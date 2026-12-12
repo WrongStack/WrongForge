@@ -16,6 +16,9 @@ import { createClaudeClient } from "../src/provider.js";
 import { runAgentTurn, DEFAULT_MODEL } from "../src/agent.js";
 import { dynamicTool } from "../src/tool.js";
 
+/** crypto.randomUUID() shape — the client request id Claude Code sends (F3201). */
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
 /** Writes one SSE event. */
 function sse(res: http.ServerResponse, obj: unknown): void {
   res.write(`event: ${String((obj as any).type)}\ndata: ${JSON.stringify(obj)}\n\n`);
@@ -176,6 +179,12 @@ function main(): Promise<void> {
 
         assert(messagesRequests.length === 2, "two LLM steps (tool + final)");
         assert(tokenCalls === 1, "token fetched once");
+        // F3201: Claude Code mints a client request id per /v1/messages
+        // attempt, so two steps of one turn never share one
+        assert(
+          new Set(messagesRequests.map((r) => r.headers["x-client-request-id"])).size === messagesRequests.length,
+          "x-client-request-id differs per request (F3201)",
+        );
         assert(messagesRequests[0].body.output_config?.effort === "high", "default effort (high) is sent on the agent path");
         const apiToolDefs = messagesRequests[0].body.tools as Array<{ name: string; input_schema: Record<string, unknown> }>;
         const uni = apiToolDefs.find((t) => t.name === "union_tool");
@@ -211,9 +220,13 @@ function main(): Promise<void> {
             Array.isArray(sys) &&
               typeof sys[0]?.text === "string" &&
               sys[0].text.startsWith("x-anthropic-billing-header:") &&
-              /cc_version=2\.1\.300\.bc2; cc_entrypoint=sdk-cli;$/.test(sys[0].text) &&
+              /cc_version=2\.1\.300\.bc2; cc_entrypoint=sdk-cli; cch=00000;$/.test(sys[0].text) &&
               sys[1]?.text?.startsWith("You are a Claude agent"),
-            `request ${i + 1}: Claude Code system marker is the first system block`,
+            `request ${i + 1}: Claude Code system marker is the first system block (direct-to-Anthropic shape, F3201)`,
+          );
+          assert(
+            UUID_V4.test(String(r.headers["x-client-request-id"] ?? "")),
+            `request ${i + 1}: x-client-request-id is a UUID v4 (F3201)`,
           );
           const toolNames = (r.body.tools ?? []).map((t: any) => t.name);
           assert(
