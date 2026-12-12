@@ -4,6 +4,29 @@ Notable changes to WrongForge. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match
 package.json and the git tags that drive the release workflow.
 
+## [Unreleased]
+
+### Security
+- **Dependency lockfile refresh — `npm audit` back to 0.** Three advisories
+  opened against the root lockfile after 0.4.29: `cross-spawn` (high),
+  `glob` (medium) and `minimatch` (low). The locked versions move to
+  `cross-spawn` 7.1.2, `glob` 14.0.9 and `minimatch` 11.0.13, and the
+  override floors in `package.json` are raised to the patched releases so a
+  re-resolve cannot bring the old ones back.
+- **On Windows, an MCP server started through a batch shim now gets its
+  arguments verbatim.** This is what the `cross-spawn` bump changes in
+  practice: the MCP SDK starts a stdio server with it, and a command that is
+  not an `.exe` (`npx`, a package's `.cmd` shim) is run through `cmd.exe`.
+  The old escaping wrote a double quote as `\"`, which `cmd.exe` does not
+  understand. An argument such as `"&echo hi&rem "` therefore ended at the
+  quote and `cmd.exe` ran the rest as a second command (reproduced on
+  Windows against 7.0.6 with an npm-style shim), and an argument with a line
+  break was silently cut at the break. Both are gone. One visible change
+  follows from the fix: an argument that contains a line break no longer
+  starts a server at all — the start fails with `cannot contain line breaks
+  when executed through cmd.exe`, reported the same way as any other server
+  that cannot be reached.
+
 ## [0.4.29] — 2026-12-13
 
 ### Fixed
