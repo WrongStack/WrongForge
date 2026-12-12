@@ -4,7 +4,7 @@ Notable changes to WrongForge. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match
 package.json and the git tags that drive the release workflow.
 
-## [Unreleased]
+## [0.4.29] — 2026-12-13
 
 ### Fixed
 - **Requests now carry two marks of a Claude Code that talks to Anthropic
