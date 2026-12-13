@@ -4,7 +4,7 @@ Notable changes to WrongForge. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match
 package.json and the git tags that drive the release workflow.
 
-## [Unreleased]
+## [0.4.30] — 2026-12-13
 
 ### Security
 - **Dependency lockfile refresh — `npm audit` back to 0.** Three advisories
