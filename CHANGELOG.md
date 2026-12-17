@@ -4,7 +4,7 @@ Notable changes to WrongForge. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match
 package.json and the git tags that drive the release workflow.
 
-## [Unreleased]
+## [0.4.31] — 2026-12-17
 
 ### Fixed
 - **One malformed tool definition no longer hides an MCP server's other tools
@@ -18,6 +18,19 @@ package.json and the git tags that drive the release workflow.
   rather than skipped. The warning appears where the other MCP warnings do:
   `tools.loaded`, the server test result, `GET /v1/mcp/servers/:name/tools`
   and `mcp_tools` (`warnings`), the log (`mcp.tool_skipped`) and the CLI.
+
+### Security
+- **Dependency lockfile refresh — `npm audit` back to 0 in both trees.** Two
+  advisories published on 2026-12-15 and 2026-12-16, each closed by a patch
+  release inside the locked range: `vite` moves from 7.3.7 to 7.3.8 in `webui`
+  (critical: a crafted request to the dev server could import a file outside
+  its allow list and read it back), and `semver` from 7.8.5 to 7.8.6 in the
+  root and from 6.3.1 to 6.3.2 in `webui` (moderate: quadratic time when
+  parsing a crafted version range). None of the three reaches a released
+  binary — they are development dependencies. The `vite` issue needs a dev
+  server exposed to the network with `--host` or `server.host`, which the
+  webui config does not do, and the toolchains use `semver` only to compare
+  single versions, which the `semver` advisory does not cover.
 
 ## [0.4.30] — 2026-12-13
 
