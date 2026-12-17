@@ -23,6 +23,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { dynamicTool, type ToolSet } from "../tool.js";
+import { z } from "zod";
 import * as crypto from "node:crypto";
 import type { Logger } from "../log.js";
 import { toolsHash, type LoadedDef } from "../tools/gateway.js";
@@ -52,6 +53,50 @@ export interface McpToolDef {
   name: string;
   description: string;
   schema: Record<string, unknown>;
+}
+
+/**
+ * A tools/list answer, taken as it comes. The SDK's own result schema checks
+ * every definition and throws on the first bad one, which turns one malformed
+ * tool into "this server has no tools" (F3301). Each definition is checked on
+ * its own instead.
+ */
+const TOOLS_PAGE = z.object({ tools: z.array(z.unknown()), nextCursor: z.string().optional() });
+
+/**
+ * What this registry reads of a tool definition: the SDK's input-schema rules
+ * (an object schema whose properties are schema objects — the API would refuse
+ * anything weaker) and only the fields that are used, so a bad `_meta` or
+ * `annotations` is none of our business.
+ */
+const TOOL_DEF = z.object({
+  name: z.string().min(1),
+  description: z.string().optional(),
+  title: z.string().optional(),
+  inputSchema: z.object({
+    type: z.literal("object"),
+    properties: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+    required: z.array(z.string()).optional(),
+  }),
+});
+
+/**
+ * One definition as the server sent it, reduced to `TOOL_DEF`. A missing
+ * `type: "object"` is added and a description or title that is not a string is
+ * dropped — neither keeps the tool from working. Everything else has to hold;
+ * `TOOL_DEF` decides and the registry reports what it refuses.
+ */
+function repairTool(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const t: Record<string, unknown> = { ...raw };
+  const schema = t.inputSchema;
+  if (schema === undefined) t.inputSchema = { type: "object", properties: {} };
+  else if (schema && typeof schema === "object" && !Array.isArray(schema) && (schema as Record<string, unknown>).type === undefined) {
+    t.inputSchema = { type: "object", ...schema };
+  }
+  if (typeof t.description !== "string") delete t.description;
+  if (typeof t.title !== "string") delete t.title;
+  return t;
 }
 
 export interface McpLoadedDef extends LoadedDef {
@@ -88,6 +133,8 @@ export interface McpTestResult {
   server_info?: { name?: string; version?: string };
   instructions?: string;
   tools: { name: string; description: string }[];
+  /** Definitions the server announced that could not be used, one line each. */
+  warnings?: string[];
   duration_ms: number;
 }
 
@@ -98,7 +145,7 @@ interface Conn {
   client: Client;
   refs: number;
   idle?: NodeJS.Timeout;
-  tools?: { at: number; defs: McpToolDef[] };
+  tools?: { at: number; defs: McpToolDef[]; warnings: string[] };
 }
 
 export interface RegistryOptions {
@@ -365,28 +412,49 @@ export class McpRegistry {
 
   // ---------------------------------------------------------------- discovery
 
-  /** Tools of a server (cached for the TTL unless `refresh`). */
-  async listTools(name: string, opts: { refresh?: boolean } = {}): Promise<McpToolDef[]> {
+  /**
+   * Tools of a server (cached for the TTL unless `refresh`). A definition the
+   * server announces but that cannot be used is left out and handed to
+   * `onWarning`, fresh or from the cache; the rest is returned.
+   */
+  async listTools(name: string, opts: { refresh?: boolean; onWarning?: (warning: string) => void } = {}): Promise<McpToolDef[]> {
     const conn = await this.acquire(name);
     try {
       if (!opts.refresh && conn.tools && this.toolsTtlMs > 0 && Date.now() - conn.tools.at < this.toolsTtlMs) {
+        for (const w of conn.tools.warnings) opts.onWarning?.(w);
         return conn.tools.defs;
       }
       const defs: McpToolDef[] = [];
+      const warnings: string[] = [];
       let cursor: string | undefined;
       for (let page = 0; page < 20; page++) {
-        const res = await conn.client.listTools(cursor ? { cursor } : undefined);
-        for (const t of res.tools) {
+        const res = await conn.client.request({ method: "tools/list", ...(cursor ? { params: { cursor } } : {}) }, TOOLS_PAGE);
+        res.tools.forEach((raw, i) => {
+          const parsed = TOOL_DEF.safeParse(repairTool(raw));
+          if (!parsed.success) {
+            const announced = (raw as { name?: unknown } | null)?.name;
+            const label = typeof announced === "string" && announced ? announced : `#${i}`;
+            const issue = parsed.error.issues[0];
+            warnings.push(
+              `skipped ${name}/${label}: malformed tool definition (${truncateMiddle(issue ? `${issue.path.join(".") || "definition"}: ${issue.message}` : "unusable", 200)})`,
+            );
+            return;
+          }
+          const t = parsed.data;
           defs.push({
             name: t.name,
-            description: String(t.description ?? t.title ?? `Tool "${t.name}" of MCP server "${name}".`),
-            schema: ((t.inputSchema as Record<string, unknown> | undefined) ?? { type: "object", properties: {} }),
+            description: t.description ?? t.title ?? `Tool "${t.name}" of MCP server "${name}".`,
+            schema: t.inputSchema,
           });
-        }
+        });
         cursor = res.nextCursor;
         if (!cursor) break;
       }
-      conn.tools = { at: Date.now(), defs };
+      for (const w of warnings) {
+        this.o.logger?.warn("mcp.tool_skipped", { server: name, warning: w });
+        opts.onWarning?.(w);
+      }
+      conn.tools = { at: Date.now(), defs, warnings };
       return defs;
     } catch (e) {
       this.noteFailure(conn, e);
@@ -401,7 +469,8 @@ export class McpRegistry {
     const started = Date.now();
     try {
       await this.invalidate(name); // test from a clean connection
-      const tools = await this.listTools(name, { refresh: true });
+      const warnings: string[] = [];
+      const tools = await this.listTools(name, { refresh: true, onWarning: (w) => warnings.push(w) });
       const conn = [...this.pool.values()].find((c) => c.name === name);
       const info = conn?.client.getServerVersion();
       const instructions = conn?.client.getInstructions();
@@ -410,6 +479,7 @@ export class McpRegistry {
         server_info: info ? { name: info.name, version: info.version } : undefined,
         ...(instructions ? { instructions: truncateMiddle(instructions, 2000) } : {}),
         tools: tools.map((t) => ({ name: t.name, description: t.description.slice(0, 200) })),
+        ...(warnings.length ? { warnings } : {}),
         duration_ms: Date.now() - started,
       };
     } catch (e) {
@@ -504,7 +574,7 @@ export class McpRegistry {
         if (!spec.enabled) return { load: { name, ok: false, tools: 0, error: "disabled" }, defs: [] };
         try {
           if (signal?.aborted) throw new Error("cancelled");
-          const defs = await this.listTools(name);
+          const defs = await this.listTools(name, { onWarning: (w) => warnings.push(w) });
           return { load: { name, ok: true, tools: defs.length }, defs };
         } catch (e) {
           return { load: { name, ok: false, tools: 0, error: (e as Error).message }, defs: [] };

@@ -2,6 +2,8 @@
  * Minimal MCP server for tests. Speaks real JSON-RPC 2.0 MCP.
  *
  *   node mini-mcp.mjs stdio                 newline-delimited JSON on stdin/stdout
+ *   node mini-mcp.mjs stdio malformed       …and tools/list answers with malformed
+ *                                           definitions after the real ones
  *   node mini-mcp.mjs http <port> [token]   Streamable HTTP on POST /mcp
  *                                           (token given: requires "Authorization: Bearer <token>")
  *
@@ -17,6 +19,18 @@ const TOOLS = [
   { name: "slow", description: "Sleeps for ms milliseconds", inputSchema: { type: "object", properties: { ms: { type: "number" } }, required: ["ms"] } },
   { name: "whoami_env", description: "Returns the value of the MINI_VAR environment variable", inputSchema: { type: "object", properties: {} } },
   { name: "secret_tool", description: "A tool that allow/deny lists should be able to hide", inputSchema: { type: "object", properties: {} } },
+];
+
+// With "malformed" on the command line, tools/list also returns definitions a
+// strict MCP client rejects as a whole — one bad entry hiding every other.
+const MALFORMED = process.argv.includes("malformed");
+const BAD_TOOLS = [
+  { name: "no_type", description: "inputSchema without a type", inputSchema: { properties: { x: { type: "string" } } } },
+  { name: "bad_description", description: 42, inputSchema: { type: "object", properties: {} } },
+  { name: "bad_schema", description: "a property that is not a schema object", inputSchema: { type: "object", properties: { x: "string" } } },
+  { name: "", inputSchema: { type: "object", properties: {} } },
+  { description: "no name at all", inputSchema: { type: "object", properties: {} } },
+  "not even an object",
 ];
 
 const text = (t, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
@@ -47,7 +61,7 @@ async function handle(msg) {
         instructions: "Mini MCP test server.",
       });
     case "ping": return ok({});
-    case "tools/list": return ok({ tools: TOOLS });
+    case "tools/list": return ok({ tools: MALFORMED ? [...TOOLS, ...BAD_TOOLS] : TOOLS });
     case "tools/call": {
       const r = await callTool(msg.params?.name, msg.params?.arguments);
       return r ? ok(r) : err(-32602, `unknown tool ${msg.params?.name}`);

@@ -741,14 +741,15 @@ export function createAgentServer(opts: ServerOptions): http.Server {
     }
     if (parts.length === 5 && sub === "tools" && method === "GET") {
       known();
-      const defs = await mcp.listTools(name, { refresh: flag(url, "refresh") });
+      const warnings: string[] = [];
+      const defs = await mcp.listTools(name, { refresh: flag(url, "refresh"), onWarning: (w) => warnings.push(w) });
       const one = url.searchParams.get("tool");
       if (one) {
         const d = defs.find((x) => x.name === one);
         if (!d) throw new HttpError(404, "mcp_tool_not_found", `server "${name}" has no tool "${one}"`);
         return json(res, 200, { server: name, tool: d }), true;
       }
-      return json(res, 200, { server: name, tools: defs }), true;
+      return json(res, 200, { server: name, tools: defs, ...(warnings.length ? { warnings } : {}) }), true;
     }
     if (parts.length === 5 && (sub === "enable" || sub === "disable") && method === "POST") {
       known();

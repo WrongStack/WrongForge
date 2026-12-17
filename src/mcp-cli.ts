@@ -240,7 +240,8 @@ async function main(): Promise<number> {
 
       case "tools": {
         const name = need(0, "name");
-        const defs = await reg.listTools(name, { refresh: true });
+        // a definition the server got wrong is reported, never fatal (F3301)
+        const defs = await reg.listTools(name, { refresh: true, onWarning: (w) => console.error(w) });
         const only = p.pos[1];
         if (only) {
           const d = defs.find((x) => x.name === only);

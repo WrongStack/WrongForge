@@ -117,7 +117,9 @@ Best accuracy — the model has the full JSON schema — but the definitions cos
 prompt tokens. The list is sorted by name so it is stable between tasks (it is
 part of the prompt-cache prefix). Limits: at most 128 typed tools per task (the
 rest is dropped with a warning — narrow it with `allow`/`deny` or the task's
-`mcp` list); names colliding with built-in tools or each other are skipped.
+`mcp` list); names colliding with built-in tools or each other are skipped. A
+definition the server got wrong is skipped on its own and named in the
+`tools.loaded` warning — one malformed tool never hides the server's others.
 
 **Lazy (agent tools).** Five built-in tools let the agent work with *any*
 configured server, even one added in the middle of a task:
@@ -125,7 +127,7 @@ configured server, even one added in the middle of a task:
 | Tool | Purpose |
 |---|---|
 | `mcp_servers` | List configured servers: transport, enabled/eager, connected, cached tool count, last error, redacted spec |
-| `mcp_tools` | `server` → tool names with short descriptions; `server` + `tool` → that tool's full description and input schema (`refresh: true` bypasses the cache) |
+| `mcp_tools` | `server` → tool names with short descriptions; `server` + `tool` → that tool's full description and input schema (`refresh: true` bypasses the cache). Definitions the server got wrong come back as `warnings` |
 | `mcp_call` | `server`, `tool`, `input` → `{ ok, output }` or `{ ok: false, error }` |
 | `mcp_add` | Add/replace a server (http, sse or stdio) and test it (`test: false` skips the test) |
 | `mcp_remove` | Delete a server |
@@ -191,8 +193,8 @@ All under `Authorization: Bearer <key>`, see [TASKS-API.md](TASKS-API.md#http-er
 | `GET /v1/mcp/servers` | `{ servers: [{ name, spec (redacted), connected, tools_cached?, last_error?, server_info? }], errors, file }` |
 | `PUT /v1/mcp/servers/:name` | Add/replace; body = the server entry. `?test=1` also connects and returns `test`. `201` new, `200` replaced; `400 invalid_mcp_config` |
 | `DELETE /v1/mcp/servers/:name` | `{ removed }`; `404 mcp_server_not_found` |
-| `POST /v1/mcp/servers/:name/test` | `{ ok, error?, server_info?, instructions?, tools: [{name, description}], duration_ms }` |
-| `GET /v1/mcp/servers/:name/tools` | `{ server, tools: [{ name, description, schema }] }`; `?tool=<name>` for one; `?refresh=1` bypasses the cache |
+| `POST /v1/mcp/servers/:name/test` | `{ ok, error?, server_info?, instructions?, tools: [{name, description}], warnings?, duration_ms }` |
+| `GET /v1/mcp/servers/:name/tools` | `{ server, tools: [{ name, description, schema }], warnings? }`; `?tool=<name>` for one; `?refresh=1` bypasses the cache |
 | `POST /v1/mcp/servers/:name/enable` · `…/disable` | Toggle; returns the server status |
 | `POST /v1/mcp/import` | Body = a Claude Code style document, plus optional `"overwrite": true` → `{ added, updated, skipped, invalid }` |
 
@@ -238,6 +240,7 @@ An MCP `CallToolResult` becomes `{ ok, output }` for the model:
 | Tool not permitted by `allow`/`deny` | `{ ok: false, error: "…not permitted by the allow/deny list…" }` |
 | Server unknown / disabled | `{ ok: false, error }` (HTTP: `404 unknown_server` / `409 server_disabled`) |
 | Selected server unreachable at task start | skipped + warning; `required: true` → task `failed` (`mcp_unavailable`) |
+| A tool definition is malformed (no name, or an input schema the API would refuse) | that definition is skipped and named in a warning (`tools.loaded`, the test result, `mcp_tools`); the server's other tools load. A missing `type: "object"` or a non-string description is repaired instead |
 | Config file broken | the task runs **without** eager MCP tools; a warning appears in `tools.loaded` and the log — one bad file never takes every task down |
 
 ## Security

@@ -4,6 +4,21 @@ Notable changes to WrongForge. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match
 package.json and the git tags that drive the release workflow.
 
+## [Unreleased]
+
+### Fixed
+- **One malformed tool definition no longer hides an MCP server's other tools
+  (`F3301`).** The tool list came back validated as a whole, so a single
+  definition the schema did not like — an input schema without a `type`, a
+  description that is not a string — made the listing fail and the server
+  load with zero tools (or a required one fail the task). Claude Code fixed
+  the same thing in 2.1.349. Each definition is now checked on its own: one
+  that cannot be used is skipped and named in a warning, and the rest load.
+  A missing `type: "object"` and a non-string description are repaired
+  rather than skipped. The warning appears where the other MCP warnings do:
+  `tools.loaded`, the server test result, `GET /v1/mcp/servers/:name/tools`
+  and `mcp_tools` (`warnings`), the log (`mcp.tool_skipped`) and the CLI.
+
 ## [0.4.30] — 2026-12-13
 
 ### Security

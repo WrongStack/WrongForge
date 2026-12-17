@@ -209,6 +209,23 @@ async function main(): Promise<void> {
   const unknown = await reg.callTool("nonexistent", "x", {});
   assert(unknown.ok === false && String(unknown.error).includes("no MCP server named"), "unknown server -> ok:false");
 
+  // F3301: a malformed tool definition must not hide the server's other tools
+  reg.addServer("badsrv", { command: process.execPath, args: [FIXTURE, "stdio", "malformed"] });
+  const bt = await reg.test("badsrv");
+  assert(bt.ok && bt.tools.some((t) => t.name === "echo") && !bt.tools.some((t) => t.name === "bad_schema"), "malformed: the well-formed tools are still listed");
+  assert((bt.warnings ?? []).some((w) => w.includes("badsrv/bad_schema")), "malformed: the test result reports the skipped definitions");
+  const bl = await reg.loadForTask(["badsrv"], { taskId: "t" });
+  assert(bl.servers[0]!.ok && bl.defs.some((d) => d.remote === "no_type") && !bl.defs.some((d) => d.remote === "bad_schema"), "malformed: eager load keeps the usable tools");
+  assert((bl.defs.find((d) => d.remote === "no_type")!.schema as any).type === "object", "malformed: a schema without a type gets type: object");
+  assert(bl.warnings.filter((w) => w.startsWith("skipped badsrv/")).length === 4, `malformed: one warning per skipped definition (got ${JSON.stringify(bl.warnings)})`);
+  reg.addServer("badsrv", { command: process.execPath, args: [FIXTURE, "stdio", "malformed"], required: true });
+  const breq = await reg.loadForTask(["badsrv"], { taskId: "t" });
+  assert(breq.defs.length === 8, `malformed: a required server with bad definitions still loads (got ${breq.defs.length} tools)`);
+  let replayed = 0;
+  await reg.listTools("badsrv"); // served from the cache now
+  await reg.listTools("badsrv", { onWarning: () => void replayed++ });
+  assert(replayed === 4, `malformed: a cached listing reports the skipped definitions again (got ${replayed})`);
+
   // ================================================================ idle close
   const regIdle = new McpRegistry({ store: new McpStore(path.join(tmp, "idle.json")), idleMs: 150 });
   regIdle.addServer("s", { command: process.execPath, args: [FIXTURE, "stdio"] });
@@ -289,6 +306,9 @@ async function main(): Promise<void> {
   const one = await exec(mcpTools, { server: "mini", tool: "add" });
   assert(one.ok && one.input_schema.required.join() === "a,b", "agent: mcp_tools <tool> returns the full schema");
   assert((await exec(mcpTools, { server: "mini", tool: "zzz" })).available.includes("echo"), "agent: unknown tool name lists the available ones");
+  await exec(mcpAdd, { name: "bad", command: process.execPath, args: [FIXTURE, "stdio", "malformed"] });
+  const badList = await exec(mcpTools, { server: "bad" });
+  assert(badList.ok && badList.count === 8 && badList.warnings.some((w: string) => w.includes("bad/bad_schema")), "agent: mcp_tools lists what is usable and reports what it skipped");
   assert((await exec(mcpCall, { server: "mini", tool: "add", input: { a: 20, b: 22 } })).output === "42", "agent: mcp_call works right after mcp_add");
   const bad = await exec(mcpAdd, { name: "bad!", command: "x" });
   assert(bad.ok === false && String(bad.error).includes("invalid server name"), "agent: invalid input -> ok:false with the reason");

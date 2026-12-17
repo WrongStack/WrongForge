@@ -127,10 +127,12 @@ export const mcpTools = tool({
   }),
   execute: async ({ server, tool: toolName, refresh }) => {
     try {
-      const defs = await registry().listTools(server, { refresh });
+      const warnings: string[] = [];
+      const defs = await registry().listTools(server, { refresh, onWarning: (w) => warnings.push(w) });
+      const skipped = warnings.length ? { warnings } : {};
       if (toolName) {
         const d = defs.find((x) => x.name === toolName);
-        if (!d) return { ok: false, error: `server "${server}" has no tool "${toolName}"`, available: defs.map((x) => x.name) };
+        if (!d) return { ok: false, error: `server "${server}" has no tool "${toolName}"`, available: defs.map((x) => x.name), ...skipped };
         return { ok: true, server, tool: d.name, description: d.description, input_schema: d.schema };
       }
       return {
@@ -139,6 +141,7 @@ export const mcpTools = tool({
         count: defs.length,
         tools: defs.map((d) => ({ name: d.name, description: d.description.length > 200 ? `${d.description.slice(0, 200)}…` : d.description })),
         hint: "call mcp_tools again with `tool` to get one tool's input schema",
+        ...skipped,
       };
     } catch (e) {
       return { ok: false, error: errMsg(e) };
