@@ -201,6 +201,12 @@ All under `Authorization: Bearer <key>`, see [TASKS-API.md](TASKS-API.md#http-er
 Status codes beyond the usual: `404 unknown_server`, `409 server_disabled`,
 `502` for connection failures (`mcp_unavailable`, `mcp_error`).
 
+The dashboard's **Info** tab lists these servers — transport, what it runs or
+where it points, whether a connection is held, the last error — and runs the
+test from the row. The result shows the duration, the server's name and
+version, the tool count and every tool definition that was skipped
+(`warnings`).
+
 ## Connections & lifecycle
 
 - **Pooled.** A connection is opened on first use and reused by later tasks;

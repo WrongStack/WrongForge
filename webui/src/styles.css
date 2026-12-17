@@ -1057,6 +1057,21 @@ body {
 
 .row-actions { white-space: nowrap; }
 
+/* the MCP server table: long commands and errors wrap, the test's answer sits under its row */
+.mcp-target { max-width: 340px; overflow-wrap: anywhere; }
+.mcp-state { white-space: nowrap; }
+.mcp-result td { background: color-mix(in srgb, var(--blue) 4%, transparent); }
+.mcp-warn { margin-top: 4px; color: var(--amber); }
+.mcp-warn-list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--fg-dim);
+  overflow-wrap: anywhere;
+}
+
 
 .locked-note {
   padding: 60px;

@@ -30,6 +30,8 @@ export const fake = {
   tasks: [] as unknown[],
   sessions: [] as unknown[],
   usage: null as unknown,
+  /** GET /v1/mcp/servers — no servers unless a test routes it (per test, through `routes`). */
+  mcp: { file: "/data/mcp.json", servers: [], errors: [] } as unknown,
   routes: new Map<string, () => unknown>(),
   /** every path asked of the fake server, in order */
   calls: [] as string[],
@@ -56,6 +58,7 @@ export const api = vi.fn(async (path: string, _key?: string, _init?: RequestInit
   if (path.startsWith("/v1/tasks?limit=300")) return { tasks: fake.tasks };
   if (path === "/v1/sessions") return { sessions: fake.sessions };
   if (path === "/v1/usage") return fake.usage;
+  if (path === "/v1/mcp/servers") return fake.mcp;
   if (path.startsWith("/v1/usage/summary")) {
     return { days: 7, scope: { client: null, model: null }, totals: emptyBucket(), by_day: [], by_client: {}, by_model: {} };
   }

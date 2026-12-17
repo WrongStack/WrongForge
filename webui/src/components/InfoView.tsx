@@ -1,11 +1,14 @@
 /**
  * The everything page: server identity and settings, the model lineup with
  * each model's effort levels, plan usage (5h + weekly), limits, tools, MCP
- * and data dirs — a read-only rendering of /v1/info + /v1/usage.
+ * and data dirs — a read-only rendering of /v1/info + /v1/usage. The one
+ * exception is the MCP server section (McpSection), which fetches
+ * /v1/mcp/servers itself and can test a server from the row.
  */
 
 import { useStore } from "../lib/store.js";
 import { Bar, Chip, Tip } from "./bits.js";
+import { McpSection } from "./McpSection.js";
 
 const fmtBytes = (n: number): string =>
   n >= 1_000_000 ? `${Math.round(n / 1_000_000)} MB` : n >= 1000 ? `${Math.round(n / 1000)} kB` : `${n} B`;
@@ -37,6 +40,7 @@ function UsageRow({ label, window }: { label: string; window: { percent: number 
 export function InfoView() {
   const info = useStore((s) => s.info);
   const usage = useStore((s) => s.usage);
+  const key = useStore((s) => s.key);
   if (!info) return <div className="empty">not connected…</div>;
 
   const models = info.model_details ?? info.models.map((id) => ({ id, description: "", effort_levels: [] as string[] }));
@@ -143,6 +147,8 @@ export function InfoView() {
           <Chip label="mcp" value={`${info.mcp.servers} server(s) · ${info.mcp.config_file}`} />
         </div>
       </Section>
+
+      <McpSection clientKey={key} />
     </div>
   );
 }

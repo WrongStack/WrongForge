@@ -4,6 +4,23 @@ Notable changes to WrongForge. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match
 package.json and the git tags that drive the release workflow.
 
+## [Unreleased]
+
+### Added
+- **The dashboard's Info tab lists the MCP servers (`F3303`).** Until now the
+  tab only showed how many servers the config file holds. It now shows one row
+  per server — transport, what it runs or where it points (the url's query is
+  never shown; the API already redacts secrets), whether WrongForge holds a
+  connection and how many tools it cached, and the last error — plus the
+  entries the config file could not load. A **test** button on each row runs
+  `POST /v1/mcp/servers/:name/test` and shows the result under the row: the
+  duration, the server's name and version, the tool count, and every tool
+  definition that was skipped — which is where `F3301`'s warnings become
+  visible without the CLI. A failed test shows the server's error; a test
+  request that itself fails (the server was removed in between) says so
+  instead of showing an empty result. The list refreshes every minute and
+  after each test.
+
 ## [0.4.31] — 2026-12-17
 
 ### Fixed

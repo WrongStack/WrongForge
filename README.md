@@ -173,8 +173,9 @@ disables the colors; `WRONGFORGE_LIVE=0` turns it off).
 five tabs: **Overview** (the control room above — task rail, live feed,
 inspector), **Insights** (per-model usage and outcomes, tool activity),
 **Sessions**, **Info** (models with their effort levels, plan usage, limits,
-tools, storage) and **Proxy** (live request/response traffic through the
-Anthropic-compatible endpoint below — see that section). The feed replays its
+tools, storage, the MCP servers with a test on each row) and **Proxy** (live
+request/response traffic through the Anthropic-compatible endpoint below — see
+that section). The feed replays its
 backlog on connect — the last ≤300 HTTP requests AND the newest ≤300 task
 events **from disk**, so it survives serve restarts and shows what ran while
 you were away. Buttons on the feed run a

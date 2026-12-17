@@ -1,15 +1,16 @@
 /**
  * InfoView against a real GET /v1/info + /v1/usage snapshot (the store's own
  * connect path): server chips, the model table with the default badge and
- * effort pills, plan usage, limits, tools and storage — plus the
- * not-connected state and the shapes an older or leaner server can send.
+ * effort pills, plan usage, limits, tools and storage, the MCP server
+ * section that fetches its own list — plus the not-connected state and the
+ * shapes an older or leaner server can send.
  * F3103's lesson: every view needs a render WITH data.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { InfoView } from "./InfoView.js";
-import { connectStore, fullInfo, planUsage } from "../lib/storeHarness.js";
+import { connectStore, fake, fullInfo, planUsage } from "../lib/storeHarness.js";
 import { Tips } from "../lib/testTips.js";
 import { store } from "../lib/store.js";
 
@@ -128,5 +129,29 @@ describe("InfoView", () => {
     const limits = section("workdir & limits");
     expect(chipValue(limits, "default workdir")).toBe("— (required per task)");
     expect(chipValue(limits, "allowed roots")).toBe("unrestricted");
+  });
+
+  it("renders the MCP server section under storage & mcp, with the page's key (F3303)", async () => {
+    const filesystem = { name: "filesystem", spec: { type: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/work"] }, connected: true, tools_cached: 3 };
+    await connectStore({
+      info: fullInfo,
+      routes: new Map([["/v1/mcp/servers", () => ({ file: "/data/mcp.json", errors: [], servers: [filesystem] })]]),
+    });
+    show();
+    // while the list loads the heading has no count; then one row per server
+    expect(await screen.findByText("mcp servers (1)")).toBeTruthy();
+    const mcp = section("mcp servers (1)");
+    expect(within(mcp).getByText("filesystem")).toBeTruthy();
+    expect(within(mcp).getByText("connected · 3 tools").className).toContain("ok-count");
+    // its own section after the storage chips, not inside that one
+    expect(section("storage & mcp").compareDocumentPosition(mcp) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(fake.calls).toContain("/v1/mcp/servers");
+  });
+
+  it("keeps the MCP section's own failure out of the info chips", async () => {
+    await connectStore({ info: fullInfo, routes: new Map([["/v1/mcp/servers", () => { throw new Error("HTTP 502"); }]]) });
+    show();
+    expect((await screen.findByText(/HTTP 502/)).textContent).toContain("retry");
+    expect(chipValue(section("server"), "name")).toBe("WrongForge");
   });
 });
