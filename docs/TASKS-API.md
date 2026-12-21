@@ -11,9 +11,9 @@ they do; if they disagree, the code wins — and this file should be fixed.
 - [Task document](#task-document) · [Lifecycle](#lifecycle) · [Errors](#error-codes)
 - [Events](#events) — [JSON / long-poll](#get-v1tasksidevents) · [SSE](#server-sent-events) · [global feed](#get-v1events)
 - [Webhooks](#webhooks)
-- [Other task endpoints](#other-task-endpoints)
-- [Sessions](#sessions) · [Info, tools, usage, maintenance, health](#other-endpoints)
-- [HTTP errors](#http-errors)
+- [Other task endpoints](#other-task-endpoints) · [Concurrency](#concurrency)
+- [Sessions](#sessions) · [Other endpoints](#other-endpoints)
+- [HTTP errors](#http-errors) · [Limits](#limits-at-a-glance)
 
 See also: [INTEGRATION.md](INTEGRATION.md) (how to build a client),
 [TOOL-GATEWAY.md](TOOL-GATEWAY.md), [MCP.md](MCP.md).
@@ -63,14 +63,18 @@ WrongForge, give each its own **client key** so their work never mixes:
   **shared**: every client key may call it, and proxy calls are not
   attributed to clients (they are not tasks).
 
-The server also serves a built dashboard (React + Radix UI + React Flow) at
-`/` when `webui/dist` exists (`npm run webui:build`): live firehose, task
-detail with per-step request/response traffic, sessions, and a graph view of
-the running system. The shell itself is public; every piece of data still
-requires the key.
+The server also serves a built dashboard (React + Radix UI) at
+`/` when `webui/dist` exists (`npm run webui:build`; the release binaries
+embed it): five tabs — **Overview** (task rail, live feed, inspector with
+per-step model round-trips and tool calls), **Insights** (usage by model,
+task outcomes, tool activity), **Sessions**, **Info** (models and effort
+levels, plan usage, limits, tools, MCP servers) and **Proxy** (traffic through
+the Anthropic-compatible endpoint). The shell itself is public; every piece of
+data still requires the key.
 
 A missing or wrong key → `401 unauthorized`. Request bodies are capped at
-1 000 000 bytes (`413 body_too_large`).
+40 000 000 bytes (`WRONGFORGE_MAX_BODY_BYTES`; `413 body_too_large`) — image
+attachments are base64 in the body, so a submit can legitimately be large.
 
 ## Concepts
 
@@ -97,8 +101,9 @@ Submits a task. Body (JSON object):
 | `workdir` | string | server default | Directory to run in; absolute, or relative to the server's default workdir. **Required** when the server has no default (`WRONGFORGE_WORKDIR`). Must exist; symlinks are resolved; checked against `WRONGFORGE_ALLOWED_ROOTS`. |
 | `workdir_lock` | boolean | `WRONGFORGE_WORKDIR_LOCK` or `false` | Exclusive use of the workdir (see [Concurrency](#concurrency)). |
 | `cache` | `"5m"` \| `"1h"` \| `"off"` | `WRONGFORGE_CACHE` or `"1h"` | Prompt-cache lifetime for this task's requests. |
-| `effort` | `"low"` \| `"medium"` \| `"high"` \| `"off"` | `WRONGFORGE_EFFORT` or `"high"` | Reasoning effort for this task's requests. Clamped to the levels the model supports; models without effort support never receive the field; `"off"` never sends it. When an organization's plan caps a model's effort (the API answers `Invalid effort level`), the server learns the working level per model (7 days) and clamps to it automatically instead of disabling effort. |
+| `effort` | `"low"` \| `"medium"` \| `"high"` \| `"xhigh"` \| `"max"` \| `"off"` | `WRONGFORGE_EFFORT` or `"high"` | Reasoning effort for this task's requests. Clamped to the levels the model supports; models without effort support never receive the field; `"off"` never sends it. When an organization's plan caps a model's effort (the API answers `Invalid effort level`), the server learns the working level per model (7 days) and clamps to it automatically instead of disabling effort. |
 | `priority` | `"low"` \| `"normal"` | `"normal"` | Queue priority. Low-priority tasks keep the last concurrency slot free for normal tasks, so a fleet of helper tasks can never starve interactive work (with `max_concurrency` 1 a low-priority task effectively never starts). Submit fleet/helper tasks as `"low"` and keep interactive tasks `"normal"`. |
+| `builtin_tools` | string[] | all | Allowlist of WrongForge's **own** tools for this task — names from `GET /v1/tools` (`read`, `ls`, `glob`, …), ≤ 50. Omit = all of them. Gateway (`wstack_*`) and MCP tools are not affected, so an orchestrator can route writes and shell through its own tools. An unknown name → `400 invalid_request`. A gateway tool that shadows a built-in (`shadow_builtins`) wins over the allowlist. |
 | `env` | object of strings | `{}` | Extra environment variables for the `bash` tool. ≤ 50 entries, names `[A-Za-z_][A-Za-z0-9_]{0,99}`, values ≤ 8192 chars. **Values are never persisted or logged** — only the names (`env_keys`). |
 | `system_append` | string | – | Extra instructions appended to the system prompt, ≤ 20 000 chars. |
 | `context` | any JSON | – | Opaque data echoed back untouched in the task document. |
@@ -147,7 +152,8 @@ Persisted as `tasks/<id>/task.json`.
   "workdir": "D:\\work\\app",          // canonical absolute path
   "workdir_lock": false,
   "cache": "1h",
-  "effort": "high",                    // low | medium | high | off
+  "effort": "high",                    // low | medium | high | xhigh | max | off
+  "priority": "low",                   // only when given; absent = normal
   "client": "stackA",                  // authenticated client key; absent = the default key
   "env_keys": ["API_URL"],             // names only
   "system_append": "…",                // if given
@@ -156,6 +162,8 @@ Persisted as `tasks/<id>/task.json`.
   "callback_stats": { "delivered": 12, "failed": 0, "last_error": "…" },
   "gateway": { /* secret-free view, see TOOL-GATEWAY.md */ },
   "mcp": ["github"],                   // if given
+  "builtin_tools": ["read", "ls"],     // if given; absent = all built-ins
+  "images": [{ "file": "images/00.png", "media_type": "image/png", "bytes": 1234 }],  // if given
   "created_at": "2026-10-15T12:00:00.000Z",
   "started_at": "…", "finished_at": "…",
   "progress": {
@@ -219,6 +227,7 @@ send a follow-up task with the same `session_id` to continue.
 | `max_steps` | Step limit reached before the model finished. |
 | `max_tokens` | The model hit its output limit. |
 | `context_overflow` | The conversation does not fit the context window, even after one automatic compaction retry. The session is flagged for compaction — re-send with the same `session_id`, or start a new session. |
+| `cache_ordering_error` | The session's `cache_control` TTLs are ordered inconsistently (mixed cache modes across turns). Recovered exactly like `context_overflow`: the session is flagged and compacts on the next task. |
 | `tool_gateway_unavailable` | The orchestrator's tool API could not be reached for discovery (and `gateway.optional` was not set). |
 | `mcp_unavailable` | A `required` MCP server selected for the task could not be reached. |
 | `server_restarted` | The server stopped (or restarted) while the task was queued or running. Re-send it. |
@@ -227,7 +236,9 @@ send a follow-up task with the same `session_id` to continue.
 Submit-time errors (HTTP `400` unless noted), `error.code` in the response body:
 `invalid_request`, `workdir_required`, `invalid_workdir`, `workdir_not_allowed`
 (403), `invalid_gateway`, `unknown_mcp_server`, `callbacks_disabled`,
-`task_id_conflict` (409), `shutting_down` (503), `not_signed_in` (503).
+`task_id_conflict` (409), `session_not_owned` (403), `queue_full` /
+`rate_limited` (429 — named clients only, see
+[Concurrency](#concurrency)), `shutting_down` (503), `not_signed_in` (503).
 
 ## Concurrency
 
@@ -296,6 +307,7 @@ Queue state is visible in `GET /health` (`queued`, `running`) and `GET /v1/info`
 | `tools.loaded` | `source` (`discovery` \| `inline` \| `mcp`), `count`, `tools`, `hash`, `warnings`, plus `url`/`cached`/`error` (gateway) or `servers` (MCP); gateway loads also carry `shadowed` — the built-ins hidden because the orchestrator provides a `<prefix><name>` twin |
 | `session.compacting` | `reason` (`threshold` \| `flagged_after_overflow` \| `context_overflow`), `context_tokens`, `threshold`, `messages`, `keep_turns` |
 | `session.compacted` | `compacted`, `messages_before`, `messages_after`, `turns_summarized`, `turns_kept`, `summary_chars`, `archive` |
+| `session.cache_mode_locked` | `requested`, `locked` — the task asked for another `cache` mode than the one its session was created with; the session's mode wins (see [prompt caching](../README.md#sessions--context-management)) |
 | `context.cleared` | `cleared`, `context_tokens` — old tool outputs replaced by a placeholder |
 | `agent.text` | `text` — model text, coalesced (flushed about every 300 ms, or at 4000 chars, or at step/tool boundaries) |
 | `agent.report` | `message`, `percent?`, `phase?` — from the agent's `report_progress` tool |
@@ -510,7 +522,7 @@ old history may no longer apply.
 | Endpoint | Meaning |
 |---|---|
 | `GET /health` | **No auth.** `{ ok, name, version, signed_in, queued, running }` |
-| `GET /v1/info` | Capabilities and effective settings: `name`, `version`, `protocol` (1), `signed_in`, `default_model`, `models` (ids), `model_details` (per model: `id`, `description`, `effort_levels` — empty when the model has no effort support), `queue` (`queued`, `running`, `max_concurrency`), `workdir` (`default`, `required`, `allowed_roots`, `lock_by_default`), `context`, `cache`, `effort` (`default`, `levels`), `limits` (`max_body_bytes`, `max_steps`, `default_max_steps`), `webhook` (signature scheme, which key), `tools`, `tool_guides`, `mcp` (config file, server count), `dirs` |
+| `GET /v1/info` | Capabilities and effective settings: `name`, `version`, `protocol` (1), `features` (optional submit fields this server understands: `builtin_tools`, `effort`), `signed_in`, `default_model`, `models` (ids), `model_details` (per model: `id`, `description`, `effort_levels` — empty when the model has no effort support), `queue` (`queued`, `running`, `max_concurrency`), `workdir` (`default`, `required`, `allowed_roots`, `lock_by_default`, `suggestion`), `context`, `cache`, `effort` (`default`, `levels`), `limits` (`max_body_bytes`, `max_steps`, `default_max_steps`), `proxy` (`enabled`, `endpoints`, `max_body_bytes`), `webhook` (signature scheme, which key), `update` (a newer release seen, if any), `auto_update` (`enabled`, `supervised`), `tools`, `tool_guides`, `mcp` (config file, server count), `dirs` |
 | `GET /v1/tools` | `{ "tools": [{ name, description }] }` — the built-in tools |
 | `GET /v1/usage` | Plan usage of the signed-in subscription (`five_hour`, `weekly`, `extra_usage`), cached 5 min; `?force=1` bypasses the cache; `502 usage_unavailable` if it cannot be read |
 | `GET /v1/usage/summary` | Aggregated task usage over `?days=` (default 7, 1–365): `totals` plus `by_day` (UTC) / `by_client` / `by_model` buckets — tasks by status, `input_tokens` (cache included), `output_tokens`, `cache_read/write_tokens`, `fresh_input_tokens` (input minus cache reads), `duration_ms`. Named clients are pinned to their own records; the default key sees every client and may narrow with `?client=` and `?model=` |
@@ -536,11 +548,11 @@ Errors have the shape `{ "error": { "code": "…", "message": "…" } }`.
 |---|---|
 | 400 | `invalid_json`, `invalid_request`, `workdir_required`, `invalid_workdir`, `invalid_gateway`, `unknown_mcp_server`, `callbacks_disabled`, `invalid_mcp_config` |
 | 401 | `unauthorized` (`WWW-Authenticate: Bearer`) |
-| 403 | `workdir_not_allowed`, `session_not_owned` (a client submitting to another client's session) |
+| 403 | `workdir_not_allowed`, `session_not_owned` (a client submitting to another client's session), `audit_forbidden` (a named client reading `GET /v1/audit`) |
 | 404 | `not_found`, `task_not_found`, `session_not_found`, `no_such_session`, `mcp_server_not_found`, `mcp_tool_not_found`, `unknown_server` (MCP) |
 | 409 | `task_id_conflict`, `session_exists`, `session_busy`, `server_disabled` (MCP) |
 | 413 | `body_too_large` |
-| 429 | `queue_full` (a named client at its `WRONGFORGE_MAX_QUEUED_PER_CLIENT` queued-task cap; cancel queued tasks or wait for slots) |
+| 429 | `queue_full` (a named client at its `WRONGFORGE_MAX_QUEUED_PER_CLIENT` queued-task cap; cancel queued tasks or wait for slots), `rate_limited` (a named client over `WRONGFORGE_CLIENT_RATE_LIMIT`; honours `Retry-After`) |
 | 500 | `internal_error`, `image_write_failed` (the submit's image attachments could not be persisted — a full disk or a locked file; nothing was queued, so a retry with the same `task_id` is safe) |
 | 502 | `usage_unavailable`, `compaction_failed`, MCP connection errors (`mcp_unavailable`, `mcp_error`) |
 | 503 | `not_signed_in`, `shutting_down` |

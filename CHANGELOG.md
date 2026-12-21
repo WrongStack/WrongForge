@@ -4,6 +4,34 @@ Notable changes to WrongForge. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match
 package.json and the git tags that drive the release workflow.
 
+## [Unreleased]
+
+### Fixed
+
+- **The documentation says what the code does.** `README.md` and the six
+  files under `docs/` were checked claim by claim against the source after
+  v0.4.33. Corrected: the body cap (40 MB via `WRONGFORGE_MAX_BODY_BYTES`,
+  not 1 MB), the model table (Fable 5.2, and a pointer to the rest of the
+  catalog), the Node requirement (22, the version CI and the Docker image
+  run), the event list (`task.queue_update`,
+  `session.cache_mode_locked`), the error-code list
+  (`cache_ordering_error`, `rate_limited`), the effort levels (`xhigh` and
+  `max` were missing from the env table, the effort paragraph and the
+  protocol reference), the test list (18 suites, the webui suites and the
+  installer test), the data directory (`api-keys.json`, `audit.jsonl`,
+  `effort-rejections.json`, `mcp-logs/`), the dashboard description (five
+  tabs; there is no graph view), the architecture map (`models.ts`,
+  `liveview.ts`, `mcp-server.ts`, `audit.ts`), and `docs/RELEASE.md` (what a
+  release involves; the macOS builds; every binary command). Added where
+  they were missing entirely: `builtin_tools` and `priority` in the protocol
+  reference, `GET /v1/audit` and `GET /v1/usage/summary`, MCP images being
+  forwarded to the model, the per-client queue cap and rate limit in the
+  integration guide, and the REPL's missing default-model step-down as a
+  known limitation.
+- **The REPL's `/effort` help names all six levels it accepts.** The help
+  line, the level list and the error message offered `low | medium | high |
+  off` while `xhigh` and `max` were already accepted.
+
 ## [0.4.33] — 2026-12-21
 
 ### Changed

@@ -73,7 +73,7 @@ Always read the **terminal status** and decide on it:
 | Status | What to do |
 |---|---|
 | `completed` | `task.result.text` is the agent's final answer (it is asked to state what it did, which files changed, how it verified, and what is left). |
-| `failed` | Look at `task.error.code`: `max_steps` / `max_tokens` → continue in the same session; `context_overflow` → re-send (the session compacts itself) or use a new session; `server_restarted` → re-send; `tool_gateway_unavailable` / `mcp_unavailable` → fix the dependency; `agent_error` → inspect `message`. A `max_steps`/`max_tokens` failure still carries a `result`. |
+| `failed` | Look at `task.error.code`: `max_steps` / `max_tokens` → continue in the same session; `context_overflow` / `cache_ordering_error` → re-send (the session compacts itself) or use a new session; `server_restarted` → re-send; `tool_gateway_unavailable` / `mcp_unavailable` → fix the dependency; `agent_error` → inspect `message`. A `max_steps`/`max_tokens` failure still carries a `result`. |
 | `cancelled` | You (or a disconnect) cancelled it. |
 | `timed_out` | `timeout_ms` elapsed. Raise it, or split the work. |
 
@@ -119,6 +119,11 @@ model round-trip in the `step.request` event (`effort` in `data`). Effort is
 purely a request-shaping knob on the WrongForge side; you pay for it through
 output tokens, so prefer `low`/`medium` for high-volume mechanical jobs and
 `high`+ for design or debugging work.
+
+A task that names no `model` runs on the server default. If the account cannot
+use that model, the task does not fail: it continues on the previous generation
+and says so with a `task.model_fallback` event — the task document's `model`
+always shows what actually ran.
 
 ## Sessions: multi-step work
 
@@ -222,11 +227,14 @@ Notes:
   `anthropic-*` headers, error envelopes. The client's server key is never
   forwarded upstream.
 - Proxy request bodies are capped at `WRONGFORGE_PROXY_MAX_BODY` (default
-  32 MB) — larger than the task API's 1 MB, because Messages bodies carry long
-  contexts and inline images.
+  32 MB); the task API's cap is `WRONGFORGE_MAX_BODY_BYTES` (default 40 MB),
+  sized for submits that carry base64 images.
 - `WRONGFORGE_PROXY=0` turns the surface off entirely.
-- Proxied traffic appears in the dashboard's traffic view (`http.request`
-  frames) like any other call; plan usage is served by `GET /v1/usage`.
+- Proxied calls get their own channel, `proxy.call` on `GET /v1/events`
+  (method, model, status, duration, size-capped request/response bodies),
+  shown on the dashboard's **Proxy** tab; they also pass the Overview feed as
+  `http.request` frames like any other call. Plan usage is served by
+  `GET /v1/usage`.
 - The proxy shares the subscription's rate limits with the agent's own tasks —
   heavy parallel clients and task bursts draw from the same plan window.
 
@@ -280,8 +288,13 @@ fetch the missing events from the API.
 4 h) and `max_steps` as a runaway guard (default 50, max 500). Both end the task
 with a clear status instead of hanging.
 
-**Back-pressure.** The queue is unbounded; watch `queued`/`running` in
-`/health` and `GET /v1/info`, and throttle submissions to your concurrency.
+**Back-pressure.** The queue has no global limit — watch `queued`/`running`
+in `/health` and `GET /v1/info`, and throttle submissions to your concurrency.
+A named client key has two guards: at most `WRONGFORGE_MAX_QUEUED_PER_CLIENT`
+(default 50) queued tasks (`429 queue_full`) and `WRONGFORGE_CLIENT_RATE_LIMIT`
+(default 120) submits per minute (`429 rate_limited`, with `Retry-After`).
+Submit helper bursts as `priority: "low"` so they never take the last
+concurrency slot.
 
 **Plan limits.** With a subscription login, `GET /v1/usage` shows the 5-hour and
 weekly windows; use it to pause submissions near the limit.
@@ -410,7 +423,9 @@ webhook dispatcher and MCP pool. State is on disk under the data directory
 | `sessions/<id>/` | `session.json`, `messages.jsonl`, compaction archives |
 | `logs/` | daily JSONL logs, rolled over at `WRONGFORGE_LOG_MAX_MB` (50), gzip after 1 day, deleted after 30; secrets masked |
 | `mcp.json`, `api-key`, token store | configuration and secrets (0600 / encrypted) |
-| `effort-rejections.json` | models the API refused the `effort` field for (learned automatically, expires after 7 days) |
+| `api-keys.json` | named client keys, when not given via `AGENT_API_KEYS` |
+| `audit.jsonl` | append-only audit trail of user-driven mutations (`GET /v1/audit`) |
+| `effort-rejections.json` | models the API refused the `effort` field for, and learned effort caps (learned automatically, expire after 7 days) |
 
 **Logs.** One JSON object per line. `WRONGFORGE_LOG_LEVEL=debug` for more,
 `WRONGFORGE_LOG_STDERR=1` to mirror to the console. Every task event is logged
@@ -442,11 +457,16 @@ prompts are not fully trusted. There is no per-command approval.
 | Tasks fail with "token refresh failed" | WrongForge already tries to adopt Claude Code's session automatically; if that failed too, run Claude Code once (e.g. `claude -p OK`) so its token refreshes — the next WrongForge request recovers on its own. Manual: `npm run import` |
 | `400 workdir_required` | The server has no default workdir: pass `workdir`, or set `WRONGFORGE_WORKDIR` |
 | `403 workdir_not_allowed` | The directory is outside `WRONGFORGE_ALLOWED_ROOTS` (symlinks are resolved first) |
+| `403 session_not_owned` | The `session_id` belongs to another client key (or to `default` when you submit with a named key) — one key per orchestrator, and never share sessions across them |
+| `429 queue_full` | The named client already holds `WRONGFORGE_MAX_QUEUED_PER_CLIENT` queued tasks — cancel some, wait for slots, or submit helpers as `priority: "low"` |
+| `429 rate_limited` | The named client exceeded `WRONGFORGE_CLIENT_RATE_LIMIT` — wait `Retry-After` seconds |
 | `400 invalid_gateway` … "host is not allowed" | Gateway URL is not loopback: add the host to `WRONGFORGE_GATEWAY_ALLOWED_HOSTS` |
 | `400 unknown_mcp_server` | The `mcp` list names a server that is not configured (`GET /v1/mcp/servers`) |
 | Task sits in `queued` | Read `task.queued.data.waiting_for`: `capacity` (raise `WRONGFORGE_MAX_CONCURRENCY`), `session` (another task of the session runs), `workdir` (a lock) |
 | `failed` / `max_steps` | Step budget too small for the job; send a follow-up in the same session, or raise `max_steps` |
 | `failed` / `context_overflow` | Session too big for the model; re-send (it compacts first) or start a new session |
+| `failed` / `cache_ordering_error` | The session mixes cache modes across turns; re-send (it compacts first) or start a new session |
+| `task.model_fallback` in the event log | Not an error: the account cannot use the server's default model, so the task ran on the previous generation — `task.model` in the document shows which |
 | `failed` / `server_restarted` | The server stopped mid-task; re-send, same `session_id` |
 | `failed` / `agent_error` with a 429 or a "third-party apps" message | Plan/limit or access problem on the Anthropic side — see `GET /v1/usage`, and the README's privacy/fragility note; an API key (`ANTHROPIC_API_KEY`) avoids the subscription path |
 | Webhook never arrives | Check `task.callback_stats` (`failed`, `last_error`) and the logs (`webhook.retry`/`webhook.failed`); non-retryable 4xx responses are dropped — fetch the events from the API |

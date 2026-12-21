@@ -20,15 +20,27 @@ typechecking; the build overwrites it — do not commit the generated copy.
 
 ## Release on GitHub
 
-```bash
-npm version patch          # or minor / major
-git push --follow-tags
-```
+A release is an annotated `v*` tag on `main`:
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`: Windows + Linux
-builds, sha256 checksums, assets attached to a GitHub Release
-(`WrongStack/WrongForge`). Asset names are the contract `wrongforge update`
-downloads — `wrongforge-<os>-<arch>[.exe]` (see `scripts/build-binary.mjs`).
+1. Tree clean and in sync with origin; `npm audit` (root and `webui`) at 0 and
+   no open Dependabot alerts — a dependency refresh rides in the same version.
+2. `CHANGELOG.md`: `[Unreleased]` becomes `## [X.Y.Z] — <date>`, then
+   `npm version --no-git-tag-version patch` (releases are always patch bumps;
+   it updates package.json and both version fields of the lockfile).
+3. The local gates on that tree: `npm run typecheck`, `npm test`,
+   `npm run test:install`, and in `webui` `npm run typecheck`, `npm test`,
+   `npm run build`.
+4. Commit `chore: release X.Y.Z`, then an **annotated** tag `vX.Y.Z` whose
+   message carries the notes (`git tag -a X.Y.Z -F <message file>`), and
+   `git push origin main --follow-tags`.
+
+Pushing the `v*` tag runs `.github/workflows/release.yml`: Windows, Linux and
+macOS builds (arm64, plus an x64 cross-compile) on Node 22 + bun, each
+typechecked and tested first; one `SHA256SUMS.txt` for all platforms; assets
+attached to a GitHub Release (`WrongStack/WrongForge`). Asset names are the
+contract `wrongforge update` downloads — `wrongforge-<os>-<arch>[.exe]` (see
+`scripts/build-binary.mjs`). The release page body is only the generated
+"Full Changelog" link: the notes live in the tag message and `CHANGELOG.md`.
 
 The same tag also runs `.github/workflows/docker.yml`, which builds the
 container image and pushes `ghcr.io/wrongstack/wrongforge:<version>` +
@@ -64,7 +76,7 @@ paths containing spaces.
 | `wrongforge serve` | the HTTP API + dashboard (what `npm run serve` was) |
 | `wrongforge update` | download the newest release asset for this platform, verify its sha256 digest, swap it in place of the running executable, restart with the same arguments |
 | `wrongforge version` | version + repo |
-| `wrongforge models` / `import` / `login` / `status` / `url` / (chat) | the source-mode commands, unchanged |
+| `wrongforge models` / `import` / `login` / `status` / `url` / `refresh` / `logout` / `mcp` / `mcp-server` / (chat) | the source-mode commands, unchanged (`npm run …` from a checkout) |
 
 ## Update checks
 

@@ -229,7 +229,9 @@ version, the tool count and every tool definition that was skipped
 An MCP `CallToolResult` becomes `{ ok, output }` for the model:
 
 - `text` blocks are joined with newlines;
-- images and audio become a short note (`[image image/png, 1234 bytes — not shown]`);
+- images (png, jpeg, gif, webp) are forwarded to the model as inline images,
+  with `[image image/png attached]` in the text; other image types and audio
+  become a short note (`[audio … — not shown]`);
 - embedded resources: their text, or a note for binary ones; resource links
   become `[resource link <uri>]`;
 - if there is no text but `structuredContent`, that JSON is used; with both,

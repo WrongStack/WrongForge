@@ -27,15 +27,16 @@ no other runtime services are needed.
 
 - [Models](#models) · [Installation](#installation) · [Usage](#usage)
 - [Privacy — what is sent](#privacy--what-is-sent-to-the-other-side)
-- [Tools](#tools) · [MCP servers](#mcp-servers) · [Tool gateway](#tool-gateway)
+- [Tools](#tools) · [MCP servers](#mcp-servers) · [Docker](#docker) · [WrongForge as an MCP server](#wrongforge-as-an-mcp-server) · [Tool gateway](#tool-gateway)
 - [HTTP task API](#http-task-api) · [Anthropic-compatible endpoint](#anthropic-compatible-endpoint) · [Sessions & context](#sessions--context-management)
 - [Architecture](#architecture) · [Configuration](#configuration) · [Data directory](#data-directory)
-- [Tests](#tests) · [Security notes](#security-notes) · [Known limitations](#known-limitations)
+- [Tests](#tests) · [Security notes](#security-notes) · [Known limitations](#known-limitations) · [License](#license)
 
-**Documentation:** [docs/TASKS-API.md](docs/TASKS-API.md) (protocol reference) ·
+**Documentation:** [docs/API.md](docs/API.md) (index) ·
+[docs/TASKS-API.md](docs/TASKS-API.md) (protocol reference) ·
 [docs/INTEGRATION.md](docs/INTEGRATION.md) (client guide) ·
 [docs/TOOL-GATEWAY.md](docs/TOOL-GATEWAY.md) · [docs/MCP.md](docs/MCP.md) ·
-[docs/RELEASE.md](docs/RELEASE.md) (binaries & self-update) · [CHANGELOG.md](CHANGELOG.md)
+[docs/RELEASE.md](docs/RELEASE.md) (binaries, self-update & releases) · [CHANGELOG.md](CHANGELOG.md)
 
 ## Models
 
@@ -43,13 +44,14 @@ no other runtime services are needed.
 |---|---|---|
 | `claude-sonnet-5-6` | **default** — balanced coding/agent | 2 / 10 |
 | `claude-opus-5-6` | Anthropic's recommendation for most workloads | 4 / 20 |
-| `claude-fable-5-1` | deepest reasoning, long agent runs | 10 / 50 |
+| `claude-fable-5-2` | deepest reasoning | 8 / 40 |
 | `claude-haiku-5-5` | fast/economical | 0.10 / 0.50 |
 
 All have a 1M-token context and 128K output; dateless IDs are pinned
-snapshots. This list is the built-in fallback (`KNOWN_MODELS` in
-`src/models.ts`). For the **live list** run `npm run models` or `/models` in the
-REPL — it queries `GET /v1/models` with your credentials.
+snapshots. This is the front of the built-in catalog (`KNOWN_MODELS` in
+`src/models.ts`), which also lists Mythos 5.2 and the prior generations (5.5,
+5 and 4.x) the API still serves. For the **live list** run `npm run models` or
+`/models` in the REPL — it queries `GET /v1/models` with your credentials.
 Source: [Models overview — Claude Platform Docs](https://platform.claude.com/docs/en/models/overview).
 
 The default follows Claude Code (2.1.354 moved its default Sonnet and Opus to
@@ -108,7 +110,7 @@ macOS the binary is unsigned — clear Gatekeeper once with
 `wrongforge update` keeps it current (checks run at startup and daily;
 `WRONGFORGE_UPDATE_CHECK=0` disables). More: [docs/RELEASE.md](docs/RELEASE.md).
 
-**From source** (Node 24+):
+**From source** (Node 22+ — the version the Docker image and CI run):
 
 ```bash
 git clone https://github.com/WrongStack/WrongForge.git && cd WrongForge
@@ -308,7 +310,7 @@ Each tool lives in its own file under `src/tools/`:
 | Tool | File | Purpose |
 |---|---|---|
 | `bash` | `bash.ts` | run a shell command: stdin closed, timeout + process-tree kill, long output keeps head **and** tail, stops on Ctrl+C / task cancel |
-| `read` | `read.ts` | numbered lines (cat -n), `offset`/`limit`, `nextOffset` pagination; rejects directories/binary/>10 MB, cuts very long lines |
+| `read` | `read.ts` | numbered lines (cat -n), `offset`/`limit`, `nextOffset` pagination; png/jpeg/gif/webp files come back as inline images; rejects directories/other binary/>10 MB, cuts very long lines |
 | `write` | `write.ts` | write new files or full rewrites (creates parent dirs, reports `created`) |
 | `edit` | `edit.ts` | exact, literal replacement (`$&` is not special); unique match or `replace_all`; CRLF-aware; errors point at line numbers |
 | `ls` | `ls.ts` | directory entries (dirs first, name/type/size, `truncated` flag) |
@@ -343,6 +345,7 @@ npm run mcp -- test github
 npm run mcp -- tools github [tool]
 npm run mcp -- call github search_repositories '{"query":"wrongforge"}'
 npm run mcp -- import ~/.claude.json      # Claude Code / Desktop style { "mcpServers": {…} }
+npm run mcp -- disable github             # also: enable, remove, add-json, path
 ```
 
 - Transports: `http` (Streamable HTTP), `sse`, `stdio`.
@@ -385,7 +388,8 @@ The reverse direction: `wrongforge mcp-server` runs a **stdio MCP server**
 that exposes the task API as tools — `submit_task` (with `wait: true` to
 block until the agent finishes and return the result), `get_task`,
 `wait_task`, `cancel_task`, `list_tasks`, `task_events`, `list_sessions` and
-`usage_summary`. Any MCP client can drive WrongForge in natural language:
+`usage_summary`. From source: `npx tsx src/main.ts mcp-server`. Any MCP client
+can drive WrongForge in natural language:
 
 ```bash
 claude mcp add wrongforge -- wrongforge mcp-server
@@ -445,19 +449,23 @@ client goes away.
 | `GET /v1/events` | live SSE feed of all tasks (`task_id`, `session_id` filters) |
 | `GET/POST /v1/sessions`, `GET/DELETE /v1/sessions/:id`, `GET …/messages`, `POST …/compact` | sessions |
 | `/v1/mcp/…` | MCP management (see above) |
-| `GET /v1/usage` | plan usage (5-hour, weekly, extra), cached 5 min |
+| `GET /v1/usage`, `GET /v1/usage/summary` | plan usage (5-hour, weekly, extra), cached 5 min / task usage aggregated by day, client and model |
 | `GET /v1/info`, `GET /v1/tools` | server capabilities and limits / tool list |
+| `GET /v1/audit` | audit trail of user-driven mutations (admin key only) |
 | `POST /v1/maintenance/run` | run housekeeping now |
 | `GET /health` | unauthenticated (as is the optional dashboard shell, see below) |
 
 **Task lifecycle:** `queued → running → completed | failed | cancelled | timed_out`.
 Failures carry a machine-readable `error.code`: `agent_error`, `max_steps`,
-`max_tokens`, `context_overflow`, `tool_gateway_unavailable`, `mcp_unavailable`,
-`server_restarted`, `internal_error`. Tasks left running by a stopped server are
+`max_tokens`, `context_overflow`, `cache_ordering_error`,
+`tool_gateway_unavailable`, `mcp_unavailable`, `server_restarted`,
+`internal_error`. Tasks left running by a stopped server are
 recovered at startup.
 
 **Main submit fields:** `prompt` (required), `task_id`, `session_id`, `model`,
-`max_steps` (1–500, default 50), `timeout_ms` (default 30 min), `workdir`
+`max_steps` (1–500, default 50), `timeout_ms` (default 30 min), `priority`
+(`low` keeps the last concurrency slot free for normal tasks), `images`
+(base64 png/jpeg/gif/webp, ≤ 5 × 5 MB), `workdir`
 (required unless `WRONGFORGE_WORKDIR` is set; checked against
 `WRONGFORGE_ALLOWED_ROOTS`), `workdir_lock`, `cache`, `env`, `system_append`,
 `effort` (`low|medium|high|xhigh|max|off`), `context` (opaque, echoed back), `callback`,
@@ -468,17 +476,19 @@ shell go through the orchestrator's gateway; omit = all; `/v1/info` lists
 list is `SubmitRequest` in `src/tasks/types.ts`.
 
 **Events** (`seq` is per task, strictly increasing and gap-free; stored in
-`events.jsonl`): `task.queued/started/model_fallback/heartbeat/completed/failed/cancelled/timed_out`,
-`step.started/request/finished`, `tools.loaded`, `session.compacting/compacted`,
-`context.cleared`, `agent.text/report/todos`, `tool.started/finished/failed`.
+`events.jsonl`): `task.queued/queue_update/started/model_fallback/heartbeat/completed/failed/cancelled/timed_out`,
+`step.started/request/finished`, `tools.loaded`,
+`session.compacting/compacted/cache_mode_locked`, `context.cleared`,
+`agent.text/report/todos`, `tool.started/finished/failed`.
 `step.request` carries what is about to be sent to the model for that step
 (`model`, `effort`, `max_tokens`, `messages`, `tools`) — the request half of a
 live traffic view; these events can be large.
 
-**Dashboard (optional):** if a built web UI exists in `webui/dist` (it is not in
-this repository snapshot), the server serves it at `/` (SPA fallback, traversal
-refused) and prints a `dashboard:` line at startup; without it `/` shows a "not
-built" hint. Only the static shell is public — data still needs the API key.
+**Dashboard (optional):** if a built web UI exists in `webui/dist` (`npm run
+webui:build`; the release binaries embed it), the server serves it at `/` (SPA
+fallback, traversal refused) and prints a `dashboard:` line at startup; without
+it `/` shows a "not built" hint. Only the static shell is public — data still
+needs the API key.
 Since browsers cannot set headers on `EventSource`, `/v1/*` also accepts the key
 as `?key=<key>` (request logs omit the query string); prefer the
 `Authorization` header everywhere else.
@@ -496,9 +506,10 @@ runs one task at a time.
 
 > **Security:** the agent can run shell commands and write files. The API key is
 > mandatory, the server binds to `127.0.0.1` by default and request bodies are
-> capped at 1 MB — but there is **no sandbox**. `workdir` sets where a task
-> *starts*; it does not confine it (use `WRONGFORGE_ALLOWED_ROOTS` to restrict
-> where tasks may start, and a container/VM for untrusted prompts).
+> capped at 40 MB (`WRONGFORGE_MAX_BODY_BYTES`) — but there is **no sandbox**.
+> `workdir` sets where a task *starts*; it does not confine it (use
+> `WRONGFORGE_ALLOWED_ROOTS` to restrict where tasks may start, and a
+> container/VM for untrusted prompts).
 
 Full reference: **[docs/TASKS-API.md](docs/TASKS-API.md)** (protocol) and
 **[docs/INTEGRATION.md](docs/INTEGRATION.md)** (building a client: patterns,
@@ -542,8 +553,8 @@ Two upstream modes, chosen exactly like the agent's own requests
 Responses pass through untouched: status, SSE events, rate-limit and
 `anthropic-*` headers, error envelopes. The client's WrongForge key is never
 forwarded upstream. `WRONGFORGE_PROXY=0` turns the surface off;
-`WRONGFORGE_PROXY_MAX_BODY` caps request bodies (default 32 MB — the task
-API's 1 MB is too small for long contexts and inline images).
+`WRONGFORGE_PROXY_MAX_BODY` caps request bodies (default 32 MB — Messages
+bodies carry long contexts and inline images).
 
 **Watch it happen:** the dashboard's **Proxy** tab shows every call to this
 surface live — method, model, `stream`/`auth_mode`, status, duration, and the
@@ -606,16 +617,18 @@ disables caching for every other session this server is also handling.
 `/v1/messages` retries once on `401` (after a token refresh); the SDK retries
 transient errors twice.
 
-**Reasoning effort:** effort-capable models get an `effort` field — `low`,
-`medium` or `high` (default `high`, `WRONGFORGE_EFFORT`; `off` never sends
-it). Which levels a model accepts depends on its family (`src/effort.ts`
-keeps the table); a level the model lacks is clamped to the nearest one it
-has, and models without effort support never receive the field. If the API
-rejects the parameter for a model (verified live: the subscription backend
-answers `effort: Extra inputs are not permitted` even for models this table
-expects to accept it), the request is retried once without it and the field
-is dropped for THAT model for the rest of the process — other models keep
-their effort. Per task via the `effort` submit field, in the REPL via
+**Reasoning effort:** effort-capable models get `output_config.effort` —
+`low`, `medium`, `high`, `xhigh` or `max` (default `high`, `WRONGFORGE_EFFORT`;
+`off` never sends it). Every model from the 3.5 generation on accepts all five
+levels and the pre-3.5 families get no field at all (`src/effort.ts` keeps the
+table); a level a model lacks is clamped to the nearest one it has. Two
+refusals are learned instead of retried forever, both remembered in
+`effort-rejections.json` for 7 days: when the API rejects the parameter for a
+model (`effort: Extra inputs are not permitted`), the request is retried once
+without it and that model stops getting the field — other models keep theirs;
+when an organization caps a model's effort (`Invalid effort level`), the level
+is stepped down and retried, and requests for that model are clamped to the
+learned ceiling. Per task via the `effort` submit field, in the REPL via
 `/effort`; `WRONGFORGE_EFFORT=off` skips the probe entirely.
 
 **System prompt in task mode** = base prompt + a "worker for the orchestrator"
@@ -632,30 +645,34 @@ src/provider.ts    Anthropic client; oauthFetch injects Bearer + Claude Code cli
                    signature, system blocks, cache breakpoints; refresh-on-401
 src/agent.ts       runAgentTurn(): streams /v1/messages, runs tool_use blocks
                    locally, loops until the model stops or maxSteps is reached
+src/models.ts      model catalog (KNOWN_MODELS), the default model and the
+                   default-model step-down (task.model_fallback)
 src/proxy.ts       Anthropic-compatible proxy (/v1/messages, /v1/models) —
                    mirrors oauthFetch's client signature for proxied clients
 src/tools/         bash read write edit ls glob grep web_fetch todo report mcp gateway
 src/mcp/           MCP config store (mcp.json) + pooled client registry
+src/mcp-server.ts  stdio MCP bridge: the task API as MCP tools
 src/tasks/         TaskManager (queue, lifecycle, recovery), TaskStore (disk),
                    webhook dispatcher, protocol types
 src/sessions.ts    persistent sessions     src/compaction.ts   context guard + summaries
 src/cache.ts       prompt-cache breakpoints  src/prompt.ts      task system prompt
 src/effort.ts      model-aware reasoning effort (effort field per model family)
+src/liveview.ts    serve-console live view  src/audit.ts   audit trail (audit.jsonl)
 src/log.ts         JSONL logs (masking, rollover, gzip)   src/maintenance.ts  retention
 src/app.ts         wires everything from env   src/apikey.ts  API key resolution
 src/main.ts        CLI + REPL        src/server.ts     HTTP API (+ optional dashboard)
 src/update.ts      release checks + self-update (prepare/install split)
 src/supervisor.ts  crash-restart supervisor (WRONGFORGE_SUPERVISE=1)
 src/mcp-cli.ts     MCP CLI
-webui/             the dashboard itself: React 19 + Radix UI + React Flow (Vite);
+webui/             the dashboard itself: React 19 + Radix UI (Vite);
                    `webui:build` compiles it to webui/dist, which server.ts serves at /
 ```
 
-`runAgentTurn(client, model, history, maxSteps, abortSignal, onEvent?, system?, guard?, extraTools?)`:
+`runAgentTurn(client, model, history, maxSteps = 20, abortSignal?, onEvent?, system?, guard?, extraTools?, builtinTools?)`:
 without `onEvent` it prints to the terminal (REPL); with it, it emits structured
-`AgentEvent`s (`step_start`, `step_finish`, `text`, `tool_call`, `tool_result`,
-`tool_error`, `context_cleared`, `error`) which `TaskManager` turns into the
-persisted task events above.
+`AgentEvent`s (`step_start`, `step_request`, `step_finish`, `text`, `tool_call`,
+`tool_result`, `tool_output_truncated`, `tool_error`, `context_cleared`,
+`error`) which `TaskManager` turns into the persisted task events above.
 
 OAuth note: the token endpoint is `platform.claude.com/v1/oauth/token` (the
 old `console.anthropic.com` URL now 404s) and it expects a **JSON** body with
@@ -694,7 +711,7 @@ Environment variables (all optional unless noted):
 | `WRONGFORGE_TOKEN_KEEPALIVE_MS` | OAuth keep-alive check interval (5 min; `0` disables) — refreshes the session while the server idles so the token chain never goes stale |
 | `WRONGFORGE_WEBHOOK_SECRET` / `_WEBHOOK_MAX_ATTEMPTS` | Webhook HMAC key (default: API key) / attempts (6) |
 | `WRONGFORGE_CACHE` | Default cache mode `5m\|1h\|off` (1h) |
-| `WRONGFORGE_EFFORT` | Default reasoning effort `low\|medium\|high\|off` (high), clamped to model support |
+| `WRONGFORGE_EFFORT` | Default reasoning effort `low\|medium\|high\|xhigh\|max\|off` (high), clamped to model support |
 | `WRONGFORGE_LIVE` | Serve-console live view: every HTTP request and task event as a colored line on stdout. Auto in a terminal, `1` forces on (pipes/logs), `0` off |
 | `WRONGFORGE_CONTEXT_WINDOW`, `_COMPACT_AT`, `_CLEAR_AT`, `_COMPACT_KEEP_TURNS`, `_KEEP_TOOL_RESULTS`, `_MAX_TOOL_OUTPUT_CHARS`, `_SUMMARY_MODEL` | Context management (see [Sessions & context management](#sessions--context-management)) |
 | `WRONGFORGE_PROMPT_DIR` | Guide directory (default `<repo>/prompts`) |
@@ -705,6 +722,7 @@ Environment variables (all optional unless noted):
 | `WRONGFORGE_AUTO_UPDATE_POLL_MS` | How often the idle+update-available condition is checked (2 min) |
 | `WRONGFORGE_SUPERVISED_CHILD` | Set automatically on the supervisor's child process — never set it by hand |
 | `WRONGFORGE_UPDATE_REPO` | Repo the update checks download from (default `WrongStack/WrongForge`; mainly for tests) |
+| `WRONGFORGE_UPDATE_CHECK` | `0` disables the check for a newer release (otherwise at startup and daily) |
 | `WRONGFORGE_SUPERVISE` | `1` runs `serve` under a crash-restart supervisor with capped exponential backoff (off by default) |
 | `WRONGFORGE_CC_RECOVERY` | `0` disables the automatic recovery that adopts a live Claude Code session when a token refresh fails |
 | `WRONGFORGE_COUNT_TOKENS` | `0` disables the informational `count_tokens` preflight before streaming turns |
@@ -722,10 +740,13 @@ Everything lives in `~/.wrongforge/` (or `$WRONGFORGE_HOME`):
 | `tokens.json` + key file | OAuth tokens, AES-256-GCM encrypted (key in a separate 0600 file) |
 | `oauth.json` | OAuth client registration |
 | `api-key` | HTTP API key (0600) |
+| `api-keys.json` | named client keys, when not given via `AGENT_API_KEYS` |
+| `audit.jsonl` | append-only audit trail of user-driven mutations (`GET /v1/audit`) |
+| `effort-rejections.json` | models the API refused `effort` for and learned effort caps (expire after 7 days) |
 | `user-id`, `account-uuid` | identifiers sent in `metadata.user_id` (see Privacy) |
-| `mcp.json` | MCP server configuration (0600) |
+| `mcp.json` | MCP server configuration (0600); `mcp-logs/` holds stdio servers' stderr |
 | `sessions/` | persisted conversations (+ compaction archives) |
-| `tasks/<id>/` | `task.json`, `events.jsonl` (gzip after a few days, removed after retention) |
+| `tasks/<id>/` | `task.json`, `events.jsonl` (gzip after a few days, removed after retention), `images/` for attachments |
 | `logs/` | daily JSONL logs, secrets masked |
 
 Housekeeping runs at server start and then hourly; `POST /v1/maintenance/run`
@@ -735,21 +756,24 @@ touched.
 ## Tests
 
 ```bash
-npm test             # runs the suites below in sequence (stops at the first failure)
-npm run typecheck    # strict tsc --noEmit
+npm test                 # the server/CLI suites below, in sequence (stops at the first failure)
+npm run test:install     # the installers (test/install.test.sh / .ps1)
+npm run typecheck        # strict tsc --noEmit
+cd webui && npm run typecheck && npm test   # dashboard (Vitest)
 ```
 
-`npm test` covers: `tools` (bash, read/write/edit, ls, glob, grep, web_fetch
-helpers, todos), `oauth-mock` (exchange, refresh, header injection, import),
+`npm test` covers 18 files: `tools` (bash, read/write/edit, ls, glob, grep,
+web_fetch helpers, todos), `unit-core` (compaction, cache, messages, config,
+paths, banner, prompts, usage, maintenance, models), `unit-net` (network-facing
+helpers), `oauth-mock` (exchange, refresh, header injection, import),
 `agent-e2e` (whole loop against a fake Anthropic SSE server with real local tool
 execution), `tasks-core` (lifecycle, events, idempotency, replay, sessions,
-cache-prefix stability, recovery), `tasks-concurrency` (parallel isolation,
-queue, locks, cancel, timeout, allowed roots, webhooks), `log`, `apikey`, `mcp`,
-plus `unit-core` (compaction, cache, messages, config, paths, banner, prompts,
-usage, maintenance), `unit-net` (network-facing helpers), `unit-final` and `cli`
-(REPL / entry points). No test talks to Anthropic.
-
-> The former `test/server.test.ts` (removed `/v1/run` endpoint) was retired; its live-surface checks — auth, tools, sessions, prompt and JSON validation — live in `test/tasks-core.test.ts`.
+cache-prefix stability, recovery), `clients` (named client keys and scoping),
+`mcp-server` (the stdio MCP bridge), `tasks-concurrency` (parallel isolation,
+queue, locks, cancel, timeout, allowed roots, webhooks), `proxy` (the
+Anthropic-compatible surface), `log`, `apikey`, `unit-final`, `mcp`, `cli`
+(REPL / entry points), `update`, `supervisor` and `auto-update`. No test talks
+to Anthropic.
 
 ## Security notes
 
@@ -786,8 +810,11 @@ usage, maintenance), `unit-net` (network-facing helpers), `unit-final` and `cli`
   stop working without notice — see the privacy section; use `ANTHROPIC_API_KEY`
   for a supported path.
 - No sandbox, no per-command approval; tool calls within a step run sequentially.
-- `src/app.ts` and `src/maintenance.ts` mention `npm run maintain`; that script is
-  not defined in `package.json` (use `POST /v1/maintenance/run` or run the server).
+- The REPL does not use the default-model step-down: it resolves `CLAUDE_MODEL`
+  or the default once, so on a plan without that model every prompt shows the
+  API's `404 … model:` error — switch with `/model claude-sonnet-5-5`.
+- Housekeeping has no standalone command: it runs inside the server or on
+  `POST /v1/maintenance/run`.
 
 ## License
 

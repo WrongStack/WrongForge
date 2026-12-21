@@ -38,7 +38,7 @@ Commands:
   /status          session and model status
   /usage           plan limits: 5h session window, weekly limit, extra usage
   /model <id>      switch model (e.g. claude-sonnet-5-6, claude-opus-5-6)
-  /effort [lvl]    show or set reasoning effort: low | medium | high | off
+  /effort [lvl]    show or set reasoning effort: low | medium | high | xhigh | max | off
   /models          live model list (requires a signed-in session)
   /reset           clear the conversation history
   /tools           list available tools
@@ -331,12 +331,12 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       if (!arg) {
         const supported = effortSupport(modelId);
         console.log(`effort: ${effortLine(modelId)}`);
-        console.log(`levels: low | medium | high | off · this model supports: ${supported.length ? supported.join(", ") : "none"}`);
+        console.log(`levels: low | medium | high | xhigh | max | off · this model supports: ${supported.length ? supported.join(", ") : "none"}`);
       } else if (isEffortSetting(arg)) {
         setSessionEffort(arg);
         console.log(`effort: ${effortLine(modelId)}`);
       } else {
-        console.log('effort must be "low", "medium", "high" or "off"');
+        console.log('effort must be "low", "medium", "high", "xhigh", "max" or "off"');
       }
       rl.prompt();
       return;

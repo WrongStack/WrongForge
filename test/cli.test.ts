@@ -242,7 +242,7 @@ async function main(): Promise<void> {
   // commands-only pass: piped lines never race an async turn
   const repl = await run("src/main.ts", [], {
     env: replEnv,
-    input: ["/help", "/status", "/tools", "/model claude-haiku-5-5", "/reset", "/nope", "/usage", "/exit"].join("\n"),
+    input: ["/help", "/status", "/tools", "/model claude-haiku-5-5", "/reset", "/nope", "/usage", "/effort xhigh", "/effort nope", "/exit"].join("\n"),
     timeoutMs: 60_000,
   });
   assert(repl.out.includes("claude-haiku-5-5"), "repl: /model switches");
@@ -251,6 +251,10 @@ async function main(): Promise<void> {
   assert(repl.out.includes("5h session") || repl.out.includes("usage unavailable"), "repl: /usage either source");
   assert(repl.out.includes("signedIn"), "repl: /status");
   assert(repl.out.includes("bash") && repl.out.includes("read"), "repl: /tools lists");
+  // /effort takes every level the submit field does; its help must name them all
+  assert(repl.out.includes("effort: xhigh"), "repl: /effort accepts xhigh");
+  assert(repl.out.includes("effort must be") && repl.out.includes('"xhigh"'), "repl: /effort names every level");
+  assert(repl.out.includes("show or set reasoning effort: low | medium | high | xhigh | max | off"), "repl: /help lists every effort level");
   // one real turn; stdin stays open, the timeout tree-kills the process
   const turnRun = await run("src/main.ts", [], {
     env: replEnv,

@@ -6,8 +6,8 @@
  *   sessions  deleted after M days without activity (0 = keep forever; archives go with them)
  *
  * Runs at startup and then periodically inside the server, or once by hand:
- * `npm run maintain` (safe while the server is running: live tasks, busy
- * sessions and the active log file are never touched).
+ * `POST /v1/maintenance/run` (safe while the server is running: live tasks,
+ * busy sessions and the active log file are never touched).
  *
  * Environment (days; 0 disables that step):
  *   WRONGFORGE_LOG_COMPRESS_AFTER_DAYS   default 1
