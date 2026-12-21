@@ -155,6 +155,8 @@ export type TaskEventType =
   | "task.queued"
   | "task.queue_update"
   | "task.started"
+  /** The account was refused the server's default model; the task continues on the previous generation. */
+  | "task.model_fallback"
   | "task.heartbeat"
   | "task.completed"
   | "task.failed"

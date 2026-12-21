@@ -218,7 +218,10 @@ export class Fake {
 
     if (reply.kind === "error") {
       res.writeHead(reply.status, { "Content-Type": "application/json", ...FAKE_RATELIMIT_HEADERS });
-      res.end(JSON.stringify({ type: "error", error: { type: reply.status === 400 ? "invalid_request_error" : "api_error", message: reply.message } }));
+      // the real API's error types by status: 404 "model: <id>" arrives as
+      // not_found_error and 403 as permission_error (captured 2026-12-21)
+      const type = reply.status === 400 ? "invalid_request_error" : reply.status === 403 ? "permission_error" : reply.status === 404 ? "not_found_error" : "api_error";
+      res.end(JSON.stringify({ type: "error", error: { type, message: reply.message } }));
       return;
     }
     if (reply.delayMs) {

@@ -317,7 +317,7 @@ async function main(): Promise<void> {
     // day bucketing + model filter + days window
     const today = new Date().toISOString().slice(0, 10);
     assert(sumAll.by_day.length === 1 && sumAll.by_day[0].date === today, `by_day has today's UTC bucket (got ${JSON.stringify(sumAll.by_day.map((b: any) => b.date))})`);
-    assert((await h.api("GET", `/v1/usage/summary?model=claude-sonnet-5-5`)).body.totals.tasks === 3, "model filter matches every task here");
+    assert((await h.api("GET", `/v1/usage/summary?model=claude-sonnet-5-6`)).body.totals.tasks === 3, "model filter matches every task here");
     assert((await h.api("GET", "/v1/usage/summary?model=no-such-model")).body.totals.tasks === 0, "unknown model filter yields an empty summary");
 
     await h.close();

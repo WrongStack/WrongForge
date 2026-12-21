@@ -15,6 +15,7 @@ const TYPE_TONE: Record<string, string> = {
   "task.queued": "ev-task",
   "task.queue_update": "ev-task",
   "task.started": "ev-task",
+  "task.model_fallback": "ev-warn",
   "task.completed": "ev-done",
   "task.failed": "ev-error",
   "task.cancelled": "ev-warn",
@@ -60,6 +61,8 @@ function summarize(type: string, data: Record<string, unknown>): string {
       return queueSummary(data);
     case "task.started":
       return `model=${data.model} workdir=${data.workdir} effort=${data.effort ?? "?"}`;
+    case "task.model_fallback":
+      return `${data.requested} is not available on this account — running on ${data.fallback} (${data.reason})`;
     case "task.completed":
       return `steps=${result?.steps ?? "?"} tools=${result?.tool_calls ?? "?"} · ↑${result?.usage?.input_tokens ?? "?"} ↓${result?.usage?.output_tokens ?? "?"} · ${String(result?.text ?? "").slice(0, 70)}`;
     case "task.failed":

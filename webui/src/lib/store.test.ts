@@ -47,6 +47,14 @@ describe("store fold: queue_wait lifecycle", () => {
     expect(t.progress.queue_wait).toBeUndefined();
   });
 
+  it("shows the model a task actually runs on after task.model_fallback (F3402)", () => {
+    const s = new Store();
+    s.applyEvent(ev("t1", "task.started", { model: "claude-sonnet-5-6" }));
+    expect(s.getState().tasks.get("t1")!.model).toBe("claude-sonnet-5-6");
+    s.applyEvent(ev("t1", "task.model_fallback", { requested: "claude-sonnet-5-6", fallback: "claude-sonnet-5-5", reason: "not_found" }));
+    expect(s.getState().tasks.get("t1")!.model).toBe("claude-sonnet-5-5");
+  });
+
   it("clears queue_wait on terminal events (a cancelled queued task stays cancelled, not waiting)", () => {
     const s = new Store();
     s.applyEvent(queued("t1"));

@@ -539,6 +539,8 @@ function mergeTask(snap: TaskRecord, live: TaskRecord): TaskRecord {
   return {
     ...snap,
     status: live.status,
+    // a task.model_fallback folded live is newer than the snapshot's model
+    model: live.model || snap.model,
     started_at: live.started_at ?? snap.started_at,
     finished_at: live.finished_at ?? snap.finished_at,
     progress: live.progress,
@@ -559,6 +561,10 @@ function patchTask(doc: TaskRecord, ev: TaskEvent): TaskRecord {
       d.status = "running";
       d.started_at = ev.ts;
       d.progress.queue_wait = undefined;
+      break;
+    case "task.model_fallback":
+      // the server's record changes too; keep the doc's model the one that runs
+      d.model = String(ev.data.fallback ?? doc.model);
       break;
     case "task.completed":
     case "task.failed":

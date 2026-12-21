@@ -40,6 +40,7 @@ import {
 
 import { currentContext } from "./context.js";
 import { dataDir } from "./paths.js";
+import { modelUnavailableReason, noteModelUnavailable } from "./models.js";
 
 /**
  * Mimics the Claude Code CLI client signature (the user-agent itself lives in
@@ -606,6 +607,24 @@ export function oauthFetch(oauth: ClaudeOAuth): typeof globalThis.fetch {
         if (named.includes("safeguards")) safeguardsRejected = true;
         console.warn(`[shape] ${named.join(", ")} not accepted — retried without it; off for this process`);
         res = await doFetch();
+      }
+    }
+    // Model availability (F3402): the two "this account cannot use this
+    // model" answers (models.ts modelUnavailableReason — the shapes Claude
+    // Code steps down on too) are remembered per model for a few minutes, so
+    // later tasks on the server's default model start on the previous
+    // generation instead of paying the same refusal each time.
+    if (res.status === 404 || res.status === 403) {
+      const detail = await res.clone().text().catch(() => "");
+      if (modelUnavailableReason(`${res.status} ${detail}`)) {
+        let model = "";
+        try {
+          const body = typeof init?.body === "string" ? (JSON.parse(init.body) as { model?: unknown }) : null;
+          if (typeof body?.model === "string" && body.model) model = body.model;
+        } catch {
+          /* no model to remember */
+        }
+        if (model) noteModelUnavailable(model);
       }
     }
     // Upstream retry visibility (issue #7 follow-up): for retryable statuses

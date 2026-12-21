@@ -8,6 +8,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { Fake, assert, parseSse, sleep, startHarness, startReceiver } from "./helpers/harness.js";
 import { TaskStore } from "../src/tasks/store.js";
+import { resetModelAvailability } from "../src/models.js";
 import { gzipFile } from "../src/log.js";
 
 const tool = (name: string, input: unknown): string => `[[tool ${name} ${JSON.stringify(input)}]]`;
@@ -32,11 +33,11 @@ async function main(): Promise<void> {
   assert(noKey.status === 401 && (await noKey.json()).error.code === "unauthorized", "401 without key, error envelope");
   assert((await fetch(`${h.base}/v1/info`, { headers: { Authorization: "Bearer wrong-key-wrong-key" } })).status === 401, "401 with a wrong key");
   const info = (await h.api("GET", "/v1/info")).body;
-  assert(info.protocol === 1 && info.workdir.required === true && info.default_model === "claude-sonnet-5-5", "info: protocol, workdir required, model");
-  const detail = (info.model_details ?? []).find((m: any) => m.id === "claude-sonnet-5-5");
+  assert(info.protocol === 1 && info.workdir.required === true && info.default_model === "claude-sonnet-5-6", "info: protocol, workdir required, model");
+  const detail = (info.model_details ?? []).find((m: any) => m.id === "claude-sonnet-5-6");
   assert(
     detail && Array.isArray(detail.effort_levels) && detail.effort_levels.join(",") === "low,medium,high,xhigh,max" && typeof detail.description === "string",
-    "info.model_details carries per-model effort levels (5 for sonnet-5-5)",
+    "info.model_details carries per-model effort levels (5 for sonnet-5-6)",
   );
   assert(info.tools.includes("report_progress") && info.tools.includes("mcp_call") && info.cache.default === "1h", "info lists tools and cache default");
   assert(info.effort.default === "high" && info.features.includes("effort"), "info lists the effort default and feature");
@@ -74,7 +75,7 @@ async function main(): Promise<void> {
   assert(created.headers.get("location") === "/v1/tasks/life-1", "Location header");
   const t0 = created.body.task;
   assert(t0.id === "life-1" && /^ses_[0-9a-f]{16}$/.test(t0.session_id) && t0.session_created === true, "task id + generated session id");
-  assert(t0.workdir === dirA && t0.cache === "1h" && t0.model === "claude-sonnet-5-5" && t0.workdir_lock === false, "record echoes workdir/cache/model/lock");
+  assert(t0.workdir === dirA && t0.cache === "1h" && t0.model === "claude-sonnet-5-6" && t0.workdir_lock === false, "record echoes workdir/cache/model/lock");
   assert(t0.effort === "high", "record echoes the default effort");
   assert(JSON.stringify(t0.context) === '{"ticket":"WS-42"}', "context echoed untouched");
 
@@ -90,10 +91,10 @@ async function main(): Promise<void> {
   assert(ev.every((e: any) => e.task_id === "life-1" && e.session_id === t0.session_id), "every event carries task_id and session_id");
   assert(types(ev)[0] === "task.queued" && types(ev)[1] === "task.started" && types(ev).at(-1) === "task.completed", "queued -> started -> … -> completed");
   const started = ev.find((e: any) => e.type === "task.started").data;
-  assert(started.workdir === dirA && started.model === "claude-sonnet-5-5" && started.cache === "1h", "task.started data");
+  assert(started.workdir === dirA && started.model === "claude-sonnet-5-6" && started.cache === "1h", "task.started data");
   assert(started.effort === "high", "task.started carries the effort");
   const stepReq = ev.find((e: any) => e.type === "step.request");
-  assert(stepReq && stepReq.data.model === "claude-sonnet-5-5" && stepReq.data.effort === "high" && Number(stepReq.data.tools) > 0 && Number(stepReq.data.messages) > 0, "step.request carries the outgoing request facts");
+  assert(stepReq && stepReq.data.model === "claude-sonnet-5-6" && stepReq.data.effort === "high" && Number(stepReq.data.tools) > 0 && Number(stepReq.data.messages) > 0, "step.request carries the outgoing request facts");
   const tStart = ev.find((e: any) => e.type === "tool.started");
   const tEnd = ev.find((e: any) => e.type === "tool.finished");
   assert(tStart.data.name === "ls" && tStart.data.input.path === "." && tEnd.data.tool_call_id === tStart.data.tool_call_id, "tool.started / tool.finished pair");
@@ -250,7 +251,92 @@ async function main(): Promise<void> {
   await h2.api("POST", "/v1/tasks", { workdir: dirA, prompt: "[[say m]]", model: "claude-opus-5-5", wait: true });
   assert(fake.turns().at(-1)!.body.model === "claude-opus-5-5", "task.model is what the API receives");
   await h2.api("POST", "/v1/tasks", { workdir: dirA, prompt: "[[say m]]", wait: true });
-  assert(fake.turns().at(-1)!.body.model === "claude-sonnet-5-5", "default model otherwise");
+  assert(fake.turns().at(-1)!.body.model === "claude-sonnet-5-6", "default model otherwise");
+
+  // ============================================================ model step-down (F3402)
+  // The default is the newest Sonnet generation. A plan that cannot use it yet
+  // (Enterprise plans: off until an admin turns it on) must not fail every
+  // default task — Claude Code 2.1.352 moves such turns to the previous
+  // generation, and so does WrongForge, for the default model only.
+  {
+    const baseScript = fake.script;
+    /** The account "lacks" these models; anything else answers normally. */
+    const denied = new Map<string, [number, string]>([
+      ["claude-sonnet-5-6", [404, "model: claude-sonnet-5-6"]],
+      ["claude-opus-5-6", [403, "model: claude-opus-5-6 is not enabled for your organization"]],
+    ]);
+    const denying = (ctx: Parameters<typeof baseScript>[0]) => {
+      const d = denied.get(ctx.body.model as string);
+      return d ? { kind: "error" as const, status: d[0], message: d[1] } : baseScript(ctx);
+    };
+    fake.script = denying;
+    /** /v1/messages requests only (the count_tokens preflight is not a turn). */
+    const msgTurns = () => fake.turns().filter((r) => !r.url.includes("count_tokens"));
+    const count = (model: string): number => msgTurns().filter((r) => r.body.model === model).length;
+    try {
+      resetModelAvailability();
+
+      // the task that discovers it: one failed request, then the turn on the previous generation
+      const before = msgTurns().length;
+      const stepped = (await h2.api("POST", "/v1/tasks", { workdir: dirA, prompt: "[[say stepped]]", wait: true })).body.task;
+      assert(
+        stepped.status === "completed" && stepped.result?.text === "stepped",
+        `a default task survives a model the account cannot use (got ${stepped.status} ${stepped.error?.message ?? ""})`,
+      );
+      assert(stepped.model === "claude-sonnet-5-5", "the record shows the model that actually ran");
+      const se = await h2.events(stepped.id);
+      const fb = se.find((e: any) => e.type === "task.model_fallback");
+      assert(fb && fb.data.requested === "claude-sonnet-5-6" && fb.data.fallback === "claude-sonnet-5-5" && fb.data.reason === "not_found", "task.model_fallback names both models and the reason");
+      // step.request is emitted before each attempt: the refused one, then the turn on the previous generation
+      const requests = se.filter((e: any) => e.type === "step.request");
+      assert(requests.length === 2 && requests[0]!.data.model === "claude-sonnet-5-6" && requests[1]!.data.model === "claude-sonnet-5-5", "step.request shows the refused attempt, then the model that ran");
+      assert(se.indexOf(fb) > se.indexOf(requests[0]!) && se.indexOf(fb) < se.indexOf(requests[1]!), "the switch is announced between the two attempts");
+      const turned = msgTurns().slice(before);
+      assert(turned.length === 2 && turned[0]!.body.model === "claude-sonnet-5-6" && turned[1]!.body.model === "claude-sonnet-5-5", "one failed request on the default, then the turn on the previous generation");
+
+      // the answer is remembered: the next default task goes straight to 5-5
+      const seen = count("claude-sonnet-5-6");
+      const direct = (await h2.api("POST", "/v1/tasks", { workdir: dirA, prompt: "[[say direct]]", wait: true })).body.task;
+      assert(direct.status === "completed" && direct.model === "claude-sonnet-5-5", "a later default task runs on the previous generation from the start");
+      assert(count("claude-sonnet-5-6") === seen, "...without another failed request");
+      assert(!(await h2.events(direct.id)).some((e: any) => e.type === "task.model_fallback"), "...and without a fallback event");
+
+      // a model the request named is never swapped
+      const explicit = (await h2.api("POST", "/v1/tasks", { workdir: dirA, prompt: "[[say explicit]]", model: "claude-opus-5-6", wait: true })).body.task;
+      assert(
+        explicit.status === "failed" && explicit.error?.code === "agent_error" && String(explicit.error?.message).includes("model: claude-opus-5-6"),
+        "an explicitly requested model fails with the API's words",
+      );
+      assert(explicit.model === "claude-opus-5-6" && !(await h2.events(explicit.id)).some((e: any) => e.type === "task.model_fallback"), "...and is not swapped");
+
+      // a 404 that is not about the model is an ordinary failure (the model is
+      // named, so the remembered answer for the default plays no part here)
+      fake.script = () => ({ kind: "error", status: 404, message: "resource: no such file" });
+      const plain = (await h2.api("POST", "/v1/tasks", { workdir: dirA, prompt: "[[say plain]]", model: "claude-opus-5-5", wait: true })).body.task;
+      assert(plain.status === "failed" && plain.error?.code === "agent_error" && plain.model === "claude-opus-5-5", "a non-model 404 fails the task as before, on the model it was given");
+      assert(!(await h2.events(plain.id)).some((e: any) => e.type === "task.model_fallback"), "...without a fallback event");
+    } finally {
+      fake.script = baseScript;
+      resetModelAvailability();
+    }
+
+    // a configured default (CLAUDE_MODEL / --default-model) steps down the same way
+    const h8 = await startHarness({ fake, app: { defaultModel: "claude-opus-5-6" } });
+    try {
+      resetModelAvailability();
+      fake.script = denying;
+      const info8 = (await h8.api("GET", "/v1/info")).body;
+      assert(info8.default_model === "claude-opus-5-6", "h8: the configured default is served");
+      const cfg = (await h8.api("POST", "/v1/tasks", { workdir: dirA, prompt: "[[say configured]]", wait: true })).body.task;
+      assert(cfg.status === "completed" && cfg.model === "claude-opus-5-5", `a configured default steps down too (got ${cfg.status} ${cfg.model})`);
+      const cf = (await h8.events(cfg.id)).find((e: any) => e.type === "task.model_fallback");
+      assert(cf && cf.data.reason === "permission_denied" && cf.data.requested === "claude-opus-5-6" && cf.data.fallback === "claude-opus-5-5", "h8: reason permission_denied for the 403 shape");
+    } finally {
+      fake.script = baseScript;
+      resetModelAvailability();
+      await h8.close();
+    }
+  }
 
   // ============================================================ effort passthrough
   assert(fake.turns().at(-1)!.body.output_config?.effort === "high", "default effort is sent (high)");

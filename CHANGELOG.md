@@ -4,6 +4,32 @@ Notable changes to WrongForge. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match
 package.json and the git tags that drive the release workflow.
 
+## [Unreleased]
+
+### Changed
+- **Default model is `claude-sonnet-5-6` (`F3401`).** Claude Code 2.1.354 moved
+  its default Sonnet and Opus to the 5.6 generation; WrongForge follows. The
+  catalog (`GET /v1/info` → `models` / `model_details`) gains
+  `claude-sonnet-5-6` and `claude-opus-5-6` — 1M context, $2/$10 and $4/$20 per
+  MTok, the same prices as 5.5. Both answered through WrongForge's existing
+  request shape (same betas, billing block, adaptive thinking, effort and
+  `max_tokens`), so nothing on the wire changed for them. A task that names
+  `claude-sonnet-5-5` still runs on it.
+
+### Added
+- **A default-model task survives a plan that cannot use the model (`F3402`).**
+  On Enterprise plans Sonnet 5.6 is off until an admin turns it on; without
+  this, every default task would fail on such an account. When the API answers
+  that the account lacks the default (404 `not_found_error` or 403
+  `permission_error` naming the model — the two shapes Claude Code 2.1.352
+  steps down on as well), the task continues on the previous generation
+  (`claude-sonnet-5-5`), the task document's `model` shows the one that ran,
+  and a new `task.model_fallback` event (`requested`, `fallback`, `reason`)
+  says so. The dashboard's live feed shows it as a warning and keeps the
+  task's model current. The answer is remembered for 10 minutes, so later
+  default tasks skip the refused request. A model a request named is still
+  sent as named.
+
 ## [0.4.32] — 2026-12-18
 
 ### Added

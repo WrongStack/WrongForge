@@ -41,16 +41,25 @@ no other runtime services are needed.
 
 | Model ID | Tier | Price in/out ($/MTok) |
 |---|---|---|
-| `claude-sonnet-5-5` | **default** — balanced coding/agent | 2 / 10 |
-| `claude-opus-5-5` | Anthropic's recommendation for most workloads | 4 / 20 |
+| `claude-sonnet-5-6` | **default** — balanced coding/agent | 2 / 10 |
+| `claude-opus-5-6` | Anthropic's recommendation for most workloads | 4 / 20 |
 | `claude-fable-5-1` | deepest reasoning, long agent runs | 10 / 50 |
 | `claude-haiku-5-5` | fast/economical | 0.10 / 0.50 |
 
 All have a 1M-token context and 128K output; dateless IDs are pinned
 snapshots. This list is the built-in fallback (`KNOWN_MODELS` in
-`src/agent.ts`). For the **live list** run `npm run models` or `/models` in the
+`src/models.ts`). For the **live list** run `npm run models` or `/models` in the
 REPL — it queries `GET /v1/models` with your credentials.
 Source: [Models overview — Claude Platform Docs](https://platform.claude.com/docs/en/models/overview).
+
+The default follows Claude Code (2.1.354 moved its default Sonnet and Opus to
+5.6). A plan that cannot use it yet is not left failing: when the API answers
+that the account lacks the default (404 `not_found_error` or 403
+`permission_error` naming the model — on Enterprise plans Sonnet 5.6 is off
+until an admin turns it on), a task that named no model continues on the
+previous generation (`claude-sonnet-5-5`) and says so with a
+`task.model_fallback` event; the answer is remembered for 10 minutes. A model
+a request named is sent as named.
 
 ## Installation
 
@@ -232,7 +241,7 @@ schtasks /Create /SC WEEKLY /TN "WrongForge token refresh" /TR "wrongforge.exe r
 `/usage` shows the plan limits (5-hour window, weekly, extra usage). Ctrl+C
 interrupts a running turn (the turn is discarded from the history); when idle it
 quits. The REPL runs up to 20 model steps per turn. Default model is
-`claude-sonnet-5-5`; override with `CLAUDE_MODEL` or `/model`. Reasoning
+`claude-sonnet-5-6`; override with `CLAUDE_MODEL` or `/model`. Reasoning
 effort defaults to `WRONGFORGE_EFFORT` (high); `/effort low|medium|high|xhigh|max|off`
 changes it for the session (clamped to what the model supports — the levels
 per model are in `/v1/info` → `model_details`).
@@ -459,7 +468,7 @@ shell go through the orchestrator's gateway; omit = all; `/v1/info` lists
 list is `SubmitRequest` in `src/tasks/types.ts`.
 
 **Events** (`seq` is per task, strictly increasing and gap-free; stored in
-`events.jsonl`): `task.queued/started/heartbeat/completed/failed/cancelled/timed_out`,
+`events.jsonl`): `task.queued/started/model_fallback/heartbeat/completed/failed/cancelled/timed_out`,
 `step.started/request/finished`, `tools.loaded`, `session.compacting/compacted`,
 `context.cleared`, `agent.text/report/todos`, `tool.started/finished/failed`.
 `step.request` carries what is about to be sent to the model for that step
@@ -661,7 +670,7 @@ Environment variables (all optional unless noted):
 
 | Variable | Meaning |
 |---|---|
-| `CLAUDE_MODEL` | Default model (default `claude-sonnet-5-5`) |
+| `CLAUDE_MODEL` | Default model (default `claude-sonnet-5-6`) |
 | `ANTHROPIC_API_KEY` | Use a console API key instead of OAuth (no Claude Code signature) |
 | `CLAUDE_TOKEN_STORE` | Token file path |
 | `ANTHROPIC_BASE_URL` | Different API root (proxy/mock). Also disables the bootstrap call |

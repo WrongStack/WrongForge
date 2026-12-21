@@ -91,7 +91,7 @@ Submits a task. Body (JSON object):
 | `images` | array of `{ media_type, data }` | – | Image attachments the agent SEES in its first message. `media_type`: `"image/png" \| "image/jpeg" \| "image/gif" \| "image/webp"`; `data`: base64, ≤ 5 MB decoded each, ≤ 5 images. Magic bytes must match the declared type. Stored as files in the task dir; the task document carries only metadata refs. Invalid images → `400 invalid_request`. If the files cannot be written on the server (a full disk), the submit fails with `500 image_write_failed` and nothing is queued. |
 | `task_id` | string | generated `tsk_…` | Your own id = **idempotency key**. `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`. |
 | `session_id` | string | new `ses_…` | Continue this session; created if it does not exist. Same id pattern as `task_id`. |
-| `model` | string | server default (`CLAUDE_MODEL`, `claude-sonnet-5-5`) | `[A-Za-z0-9][A-Za-z0-9._:-]{0,99}`. |
+| `model` | string | server default (`CLAUDE_MODEL`, `claude-sonnet-5-6`) | `[A-Za-z0-9][A-Za-z0-9._:-]{0,99}`. Sent as named — see `task.model_fallback` for what happens to the *default* when the account cannot use it. |
 | `max_steps` | integer | `50` | Model round-trips allowed, 1–500. |
 | `timeout_ms` | integer | `1 800 000` (30 min; `WRONGFORGE_TASK_TIMEOUT_MS`) | Wall-clock limit, 1000–14 400 000 (4 h). |
 | `workdir` | string | server default | Directory to run in; absolute, or relative to the server's default workdir. **Required** when the server has no default (`WRONGFORGE_WORKDIR`). Must exist; symlinks are resolved; checked against `WRONGFORGE_ALLOWED_ROOTS`. |
@@ -141,7 +141,7 @@ Persisted as `tasks/<id>/task.json`.
   "session_id": "ses_…",
   "session_created": true,             // this task created the session
   "prompt": "…",
-  "model": "claude-sonnet-5-5",
+  "model": "claude-sonnet-5-6",
   "max_steps": 50,
   "timeout_ms": 1800000,
   "workdir": "D:\\work\\app",          // canonical absolute path
@@ -284,6 +284,7 @@ Queue state is visible in `GET /health` (`queued`, `running`) and `GET /v1/info`
 | `task.queued` | `position`, `waiting_for`, `session_id`, `session_created`, `workdir` |
 | `task.queue_update` | `position`, `waiting_for`, `priority` — emitted whenever a still-queued task's position or block reason changes (queue shifts, capacity frees up) |
 | `task.started` | `model`, `workdir`, `session_id`, `session_created`, `resumed_messages`, `context_tokens`, `cache`, `effort`, `max_steps`, `timeout_ms`, and `session_workdir_changed_from` when the session last worked in another directory |
+| `task.model_fallback` | `requested`, `fallback`, `reason` (`not_found` \| `permission_denied`) — the account was refused the server's default model and the task continues on the previous generation (see below) |
 | `task.heartbeat` | `elapsed_ms`, `steps`, `tool_calls`, `current_tool`, `last_activity_at` |
 | `task.completed` | `result` |
 | `task.failed` | `error`, and `result` if there is one |
@@ -304,6 +305,18 @@ Queue state is visible in `GET /health` (`queued`, `running`) and `GET /v1/info`
 | `tool.failed` | `tool_call_id`, `name`, `error` |
 
 `report_progress` calls surface only as `agent.report`, not as `tool.*`.
+
+**Default model, refused for the account.** A task that named no `model` runs
+on the server default. When the API answers that the account cannot use it —
+404 `not_found_error` or 403 `permission_error` naming the model, the two
+shapes Claude Code itself steps down on (on Enterprise plans, for example,
+Sonnet 5.6 is off until an admin turns it on) — the task does not fail: it
+continues on the previous generation (`claude-sonnet-5-5` for the built-in
+default), the task document's `model` changes to the one that ran, and
+`task.model_fallback` says so between the refused `step.request` and the next
+one. The answer is remembered for 10 minutes, so later default tasks start on
+the previous generation without the refused request. A `model` the request
+named is sent as named and fails with the API's message.
 Terminal events (`task.completed/failed/cancelled/timed_out`) are always the
 last event of a task.
 

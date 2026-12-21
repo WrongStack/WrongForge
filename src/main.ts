@@ -37,7 +37,7 @@ Commands:
   /help            show this help
   /status          session and model status
   /usage           plan limits: 5h session window, weekly limit, extra usage
-  /model <id>      switch model (e.g. claude-sonnet-5-5, claude-opus-5-5)
+  /model <id>      switch model (e.g. claude-sonnet-5-6, claude-opus-5-6)
   /effort [lvl]    show or set reasoning effort: low | medium | high | off
   /models          live model list (requires a signed-in session)
   /reset           clear the conversation history

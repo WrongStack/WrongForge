@@ -313,15 +313,22 @@ data: ${JSON.stringify(o)}
   assert(errAll.includes("[error]"), "repl: error branch prints");
   failMock.close();
 
-  // repl without a signed-in session: /models falls back to known list
+  // repl without a signed-in session: /models falls back to known list. The
+  // list prints after the failed live fetch, so /exit has to wait for it —
+  // sent together, the REPL closed before the fallback ran and the old check
+  // passed only because the banner line carried the default model's id.
   const emptyHome = path.join(tmp, "empty-home");
   const fastFailAuth = { ANTHROPIC_TOKEN_URL: "http://127.0.0.1:9/token", CLAUDE_OAUTH_CLIENT_ID: "x" };
   const r_models = await run("src/main.ts", [], {
     env: { WRONGFORGE_HOME: emptyHome, ...fastFailAuth },
-    input: "/models\n/exit\n",
+    input: "/models\n",
+    laterInput: { afterMs: 6_000, text: "/exit\n" },
     timeoutMs: 60_000,
   });
-  assert(r_models.out.includes("claude-sonnet-5-5"), "repl: /models known fallback");
+  assert(
+    r_models.out.includes("Known models:") && r_models.out.includes("claude-sonnet-5-6:") && r_models.out.includes("claude-opus-5-5:"),
+    "repl: /models known fallback",
+  );
 
   // repl: model from CLAUDE_MODEL env
   const r_envmodel = await run("src/main.ts", [], {

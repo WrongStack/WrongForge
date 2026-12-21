@@ -55,6 +55,7 @@ function ts(iso: string): string {
 const SYM: Record<string, string> = {
   "task.queued": "○",
   "task.started": "●",
+  "task.model_fallback": "⇩",
   "task.completed": "✔",
   "task.failed": "✖",
   "task.cancelled": "⊘",
@@ -92,6 +93,8 @@ export function describeEvent(ev: TaskEvent): string {
       return `position ${String(d.position ?? 0)}${d.waiting_for ? ` · waiting: ${s(d.waiting_for)}` : ""}`;
     case "task.started":
       return `${s(d.model)} · effort ${s(d.effort) || "—"} · ${s(d.workdir)}`;
+    case "task.model_fallback":
+      return `${s(d.requested)} → ${s(d.fallback)} · ${s(d.reason)}`;
     case "step.request":
       return `#${String(d.step)} → ${s(d.model)} · msgs ${String(d.messages)} · tools ${String(d.tools)} · max ${fmt(d.max_tokens)} · effort ${s(d.effort) || "—"}`;
     case "step.finished": {

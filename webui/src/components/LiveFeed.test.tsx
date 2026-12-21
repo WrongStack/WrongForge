@@ -88,6 +88,7 @@ describe("LiveFeed", () => {
 
     push("task.queued", { position: 0, waiting_for: null });
     push("task.started", { model: "m-one", workdir: "/work", effort: "high" });
+    push("task.model_fallback", { requested: "m-one", fallback: "m-old", reason: "not_found" });
     push("session.cache_mode_locked", { requested: "1h", locked: "5m" });
     push("tools.loaded", { source: "mcp", count: 3, tools: ["mcp_a_x", "mcp_a_y", "mcp_b_z"], warnings: [] });
     push("step.started", { step: 1 });
@@ -128,6 +129,7 @@ describe("LiveFeed", () => {
     expect(bodies("tsk_flow")).toEqual([
       "#1 · starting now",
       "model=m-one workdir=/work effort=high",
+      "m-one is not available on this account — running on m-old (not_found)",
       "cache 1h requested · session stays on 5m",
       "3 tools · mcp",
       "step 1",
@@ -167,6 +169,7 @@ describe("LiveFeed", () => {
     expect(toneOf("task.cancelled", "tsk_cancelled")).toContain("ev-warn");
     expect(toneOf("task.queue_update", "tsk_waiting")).toContain("ev-task");
     expect(toneOf("session.cache_mode_locked", t)).toContain("ev-warn");
+    expect(toneOf("task.model_fallback", t)).toContain("ev-warn");
     expect(toneOf("tool.started", t)).toContain("ev-tool");
 
     // every task row carries the raw payload one click away

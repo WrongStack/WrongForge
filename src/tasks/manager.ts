@@ -25,6 +25,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentMessage, ImagePart, TextPart } from "../messages.js";
 import { readTaskImages, validateImages, writeTaskImages } from "../images.js";
 import { runAgentTurn, type AgentEvent, type TurnResult } from "../agent.js";
+import { modelUnavailableReason, previousGeneration, resolveDefaultModel } from "../models.js";
 import { runInContext, type TaskContext } from "../context.js";
 import type { Logger } from "../log.js";
 import { buildTaskPreamble, buildTaskSystemPrompt } from "../prompt.js";
@@ -335,7 +336,11 @@ export class TaskManager {
     if ("error" in imagesCheck) bad("invalid_request", imagesCheck.error);
     const validatedImages = imagesCheck.images;
 
-    const model = req.model ?? o.defaultModel;
+    // A request that names no model runs on the server default — unless the
+    // account was recently refused that model (F3402): then it starts on the
+    // previous generation instead of paying the same refusal again. A model
+    // the request named is never rewritten.
+    const model = req.model ?? resolveDefaultModel(o.defaultModel);
     if (typeof model !== "string" || !MODEL_RE.test(model)) bad("invalid_request", "`model` is not a valid model id");
 
     const maxSteps = req.max_steps ?? 50;
@@ -1011,6 +1016,24 @@ export class TaskManager {
 
       // the stream's own error (the API's words) is more specific than the SDK's generic "no output" error
       const failedText = `${live.lastError ?? ""} ${(thrown as Error)?.message ?? ""}`;
+
+      // F3402: the server's default model, refused for this account (404
+      // not_found_error / 403 permission_error naming the model — the two
+      // shapes Claude Code steps down on as well). Continue on the previous
+      // generation instead of failing the task: the refusal comes back on
+      // the turn's first request, before anything has run, so running the
+      // turn again has no side effects. A model the request named is left
+      // alone — it fails with the API's words.
+      const stepDownReason = !retried && rec.progress.tool_calls === 0 && rec.model === o.defaultModel ? modelUnavailableReason(failedText) : undefined;
+      const stepDownTo = stepDownReason ? previousGeneration(rec.model) : undefined;
+      if (stepDownReason && stepDownTo) {
+        retried = true;
+        o.logger.warn("task.model_fallback", { task_id: id, requested: rec.model, fallback: stepDownTo, reason: stepDownReason, error: failedText.slice(0, 300) });
+        this.emit(id, "task.model_fallback", { requested: rec.model, fallback: stepDownTo, reason: stepDownReason });
+        rec.model = stepDownTo; // what actually runs, e.g. in GET /v1/tasks/:id
+        this.saveNow(rec);
+        continue;
+      }
       // Both are fixed by the same compaction: context overflow summarizes
       // away the bulk of the history; a cache-ordering error (an earlier
       // turn's cache_control TTL now sorts "after" a newer one, see

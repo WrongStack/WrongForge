@@ -44,6 +44,17 @@ import {
   sessionEffort,
   setSessionEffort,
 } from "../src/effort.js";
+import {
+  DEFAULT_MODEL,
+  KNOWN_MODELS,
+  MODEL_UNAVAILABLE_TTL_MS,
+  modelUnavailableReason,
+  modelUnavailable,
+  noteModelUnavailable,
+  previousGeneration,
+  resetModelAvailability,
+  resolveDefaultModel,
+} from "../src/models.js";
 import { fromApiAssistantMessage, toApiMessages, type AgentMessage } from "../src/messages.js";
 import { dynamicTool, runTool, tool } from "../src/tool.js";
 import { configHelp, configFilePath, loadOAuthConfig } from "../src/config.js";
@@ -784,6 +795,58 @@ async function main(): Promise<void> {
     assert(applyEffortToBody(oldBody, "high") === null && !oldBody.output_config, "old models get no effort field");
     const midBody = mkBody("claude-haiku-5-5");
     assert(applyEffortToBody(midBody, "medium") === "medium" && midBody.output_config.effort === "medium", "effort level forwarded verbatim");
+  }
+
+  // ======================================== model catalog + lineage (F3401 / F3402)
+  {
+    resetModelAvailability();
+    assert(DEFAULT_MODEL === "claude-sonnet-5-6", "the default is the Sonnet generation Claude Code 2.1.354 defaults to");
+    for (const id of ["claude-sonnet-5-6", "claude-opus-5-6", "claude-sonnet-5-5", "claude-opus-5-5"]) {
+      assert(typeof KNOWN_MODELS[id] === "string" && KNOWN_MODELS[id]!.length > 0, `catalog lists ${id}`);
+    }
+    assert(KNOWN_MODELS["claude-sonnet-5-6"]!.includes("$2/$10") && KNOWN_MODELS["claude-opus-5-6"]!.includes("$4/$20"), "5.6 prices as the 2.1.354 changelog quotes them");
+    assert(
+      effortSupport("claude-sonnet-5-6").length === 5 && effortSupport("claude-opus-5-6").length === 5,
+      "5.6 accepts every effort level (both answered at high on 2026-12-21)",
+    );
+
+    assert(
+      previousGeneration("claude-sonnet-5-6") === "claude-sonnet-5-5" && previousGeneration("claude-opus-5-6") === "claude-opus-5-5",
+      "each 5.6 model names the generation before it",
+    );
+    assert(previousGeneration("claude-sonnet-5-5") === undefined, "5.5 has nothing to step down to");
+
+    // Claude Code's own classifier (2.1.337 source, Qve/ufe): a 404
+    // not_found_error or a 403 permission_error whose message names the model.
+    // The SDK prefixes the message with the status; a stream error carries the
+    // same JSON without it.
+    const err = (status: number, type: string, message: string): string =>
+      `${status} ${JSON.stringify({ type: "error", error: { type, message }, request_id: "req_x" })}`;
+    assert(modelUnavailableReason(err(404, "not_found_error", "model: claude-sonnet-9-9")) === "not_found", "404 not_found_error naming the model (the live text of 2026-12-21)");
+    assert(modelUnavailableReason(err(403, "permission_error", "model: claude-sonnet-5-6")) === "permission_denied", "403 permission_error naming the model (the organization lacks access)");
+    assert(modelUnavailableReason(JSON.stringify({ type: "error", error: { type: "not_found_error", message: "model: claude-sonnet-9-9" } })) === "not_found", "the same JSON without a status prefix");
+    assert(modelUnavailableReason(err(404, "not_found_error", "resource: no such file")) === undefined, "a 404 that does not name a model");
+    assert(modelUnavailableReason(err(403, "permission_error", "OAuth authentication is currently not allowed for this organization")) === undefined, "an organization-wide 403 is not about one model");
+    assert(modelUnavailableReason(err(400, "invalid_request_error", "model: claude-sonnet-5-6 does not support max_tokens: 1")) === undefined, "a validation error is not an availability answer");
+    assert(modelUnavailableReason(err(403, "not_found_error", "model: x")) === undefined, "status and error type must agree (403)");
+    assert(modelUnavailableReason(err(404, "permission_error", "model: x")) === undefined, "status and error type must agree (404)");
+    assert(modelUnavailableReason(err(529, "overloaded_error", "Overloaded")) === undefined, "overloaded is transient, not a missing model");
+    assert(modelUnavailableReason("") === undefined, "empty text");
+
+    // learned availability: in-process, short-lived, acted on only for the default model
+    assert(!modelUnavailable("claude-sonnet-5-6") && resolveDefaultModel("claude-sonnet-5-6") === "claude-sonnet-5-6", "nothing is learned at first");
+    noteModelUnavailable("claude-sonnet-5-6");
+    assert(modelUnavailable("claude-sonnet-5-6") && !modelUnavailable("claude-opus-5-6"), "the answer is remembered per model");
+    assert(resolveDefaultModel("claude-sonnet-5-6") === "claude-sonnet-5-5", "the default steps down to the previous generation");
+    assert(resolveDefaultModel("claude-opus-5-6") === "claude-opus-5-6", "a model the account does serve stays");
+    assert(resolveDefaultModel("claude-sonnet-5-5") === "claude-sonnet-5-5", "a model with no predecessor stays");
+    noteModelUnavailable("claude-sonnet-5-5");
+    assert(resolveDefaultModel("claude-sonnet-5-6") === "claude-sonnet-5-5", "the chain stops at the last generation that exists");
+    const now = Date.now();
+    assert(modelUnavailable("claude-sonnet-5-6", now + MODEL_UNAVAILABLE_TTL_MS - 1), "remembered until the TTL ends");
+    assert(!modelUnavailable("claude-sonnet-5-6", now + MODEL_UNAVAILABLE_TTL_MS + 1), "forgotten after the TTL, so a model an admin enables is picked up again");
+    resetModelAvailability();
+    assert(resolveDefaultModel("claude-sonnet-5-6") === "claude-sonnet-5-6", "reset forgets it (test isolation)");
   }
 
   // ================================================== tool schema flattening
